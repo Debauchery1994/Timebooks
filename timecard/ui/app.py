@@ -35,6 +35,7 @@ from .company_tab import CompanyTab
 from .expenses_tab import ExpensesTab
 from .vendors_tab import VendorsTab
 from .accounts_tab import AccountsTab
+from .year_end_dialog import YearEndDialog
 from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog, StartPositionDialog
 from .employees_tab import EmployeesTab
 from .payroll_tab import PayrollTab
@@ -69,6 +70,12 @@ class App(tk.Tk):
         self.lbl_status = ttk.Label(status, textvariable=self.v_status, style="Status.TLabel")
         self.lbl_status.pack(side="left")
         ttk.Label(status, textvariable=self.v_dirty, style="Status.TLabel").pack(side="right")
+        # backup health: stays until it's fixed; click it to open File > Backup
+        self.v_backup_warn = tk.StringVar(value="")
+        self.lbl_backup_warn = ttk.Label(status, textvariable=self.v_backup_warn, style="StatusErr.TLabel",
+                                         cursor="hand2")
+        self.lbl_backup_warn.pack(side="right", padx=(0, 16))
+        self.lbl_backup_warn.bind("<Button-1>", lambda e: self.open_backup())
 
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
@@ -114,6 +121,7 @@ class App(tk.Tk):
         self._update_view_buttons()
         self.refresh_branding()
 
+        self.after(2000, self._check_backup_health)
         self._update_thread: threading.Thread | None = None
         self._autosave_job: str | None = None
         self.clock: timeclock.ClockServer | None = None   # the phone clock-in page, while turned on
@@ -234,6 +242,7 @@ class App(tk.Tk):
         fm = tk.Menu(menubar, tearoff=0)
         fm.add_command(label="New Year Workbook\u2026", accelerator="Ctrl+N", command=self.new_year_workbook)
         fm.add_command(label="Open\u2026", accelerator="Ctrl+O", command=self.open_dialog)
+        fm.add_command(label="Year-End Checklist\u2026", command=self.year_end)
         self.recent_menu = tk.Menu(fm, tearoff=0)
         fm.add_cascade(label="Recent Files", menu=self.recent_menu)
         fm.add_separator()
@@ -559,6 +568,7 @@ class App(tk.Tk):
         if book.path:
             self.settings.add_recent(book.path)
             self._rebuild_recent()
+        self._check_backup_health(again=False)
 
     def refresh_all(self, keep_selection: bool = True) -> None:
         if self.book is None:
@@ -839,8 +849,46 @@ class App(tk.Tk):
         self.status(f"Copied the newer workbook here. The old one is kept in {kept.parent}.")
         return ok
 
+    def year_end(self) -> None:
+        if self.book is None:
+            messagebox.showinfo("Year-End Checklist", "Open the year's workbook first.", parent=self)
+            return
+        self.commit_pending()
+        step = YearEndDialog(self, self).show()
+        if step == "reconcile":
+            self.nb.select(self.accounts_tab)
+        elif step == "close":
+            self.nb.select(self.accounts_tab)
+            if not self.accounts_tab.locked:
+                self.accounts_tab.close_books()
+        elif step == "statements":
+            self.nb.select(self.employees_tab)
+            self.status("Unlock the Employees tab, then click Export Annual Statements.")
+        elif step == "next_year":
+            self.new_year_workbook()
+        elif step == "backup":
+            if self.save():
+                self.backup_now()
+
     def open_backup(self) -> None:
         BackupDialog(self, self).show()
+        self._check_backup_health(again=False)
+
+    def _check_backup_health(self, again: bool = True) -> None:
+        """The status bar's backup notice (checked now, then every 30 minutes)."""
+        s = self.settings
+        last = s.data.get("last_backup_iso", "")
+        if not last and s.data.get("last_backup"):   # recorded before 1.6 as e.g. "2026-10-30 04:15 PM"
+            try:
+                last = datetime.strptime(s.data["last_backup"], "%Y-%m-%d %I:%M %p").isoformat()
+            except (TypeError, ValueError):
+                last = ""
+        warn = backup.health(s.backup_dir, last, encrypted=bool(
+            s.data.get("backup_encrypt")), key_saved=self.saved_backup_key() is not None) \
+            if self.book is not None and self.book.path is not None else ""
+        self.v_backup_warn.set(f"\u26a0 {warn} (click to fix)" if warn else "")
+        if again:
+            self.after(30 * 60 * 1000, self._check_backup_health)
 
     def restore_backup(self) -> None:
         self.commit_pending()
@@ -1046,8 +1094,10 @@ class App(tk.Tk):
         except OSError as exc:
             log.warning("Receipt backup incomplete: %s", exc)
         self.settings.data["last_backup"] = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+        self.settings.data["last_backup_iso"] = datetime.now().isoformat(timespec="seconds")
         self.settings.save()
         self.status("Saved and backed up.")
+        self._check_backup_health(again=False)
         return copy
 
     def save_as(self) -> bool:

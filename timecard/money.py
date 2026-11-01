@@ -172,6 +172,38 @@ def cleared_on(book: "TimecardBook", key: str) -> date | None:
     return book.cleared.get(key)
 
 
+# ---- reconciling from the bank's statement file
+
+CHECK_CLEAR_DAYS = 90   # a check can reach the bank weeks after it's written
+OTHER_CLEAR_DAYS = 5    # card charges, deposits and transfers show within a few days
+
+
+def match_statement(open_lines: list[Line], statement: list) -> tuple[set[str], list]:
+    """Tick from a statement: each statement line (bank.BankLine) ticks the one uncleared register line with the same
+    amount and direction, dated close enough (checks clear up to CHECK_CLEAR_DAYS after they're written), the
+    closest date first. Lines whose direction was only guessed from the wording match either way.
+    Returns (keys to tick, statement lines that matched nothing)."""
+    taken: set[str] = set()
+    unmatched = []
+    for s in sorted(statement, key=lambda s: s.line_date):
+        best = None
+        for ln in open_lines:
+            if ln.key in taken:
+                continue
+            same = ln.amount == s.amount or (not s.sure and ln.amount == -s.amount)
+            if not same:
+                continue
+            days = (s.line_date - ln.line_date).days
+            limit = CHECK_CLEAR_DAYS if ln.key.startswith("chk:") else OTHER_CLEAR_DAYS
+            if -OTHER_CLEAR_DAYS <= days <= limit and (best is None or abs(days) < best[0]):
+                best = (abs(days), ln.key)
+        if best is None:
+            unmatched.append(s)
+        else:
+            taken.add(best[1])
+    return taken, unmatched
+
+
 # ---- closing the books
 
 def closed_through(book: "TimecardBook") -> date | None:

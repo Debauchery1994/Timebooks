@@ -5,10 +5,11 @@ from __future__ import annotations
 import tkinter as tk
 from datetime import date, timedelta
 from decimal import Decimal
-from tkinter import messagebox, simpledialog, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
-from .. import calc, money, security
+from .. import bank, calc, money, security
 from ..models import AccountEntry
 from .common import ModalDialog, fmt_money, parse_date, parse_money, style_tree
 from .pin import PinLockable
@@ -117,8 +118,8 @@ class ReconcileDialog(ModalDialog):
     """Tick what cleared the bank through the statement date until it matches the statement's ending balance.
     result = (statement date, statement balance, ticked lines) (built in apply; finished by the caller)."""
 
-    def __init__(self, master, book, account_id: str):
-        self.book, self.account_id = book, account_id
+    def __init__(self, master, book, account_id: str, app=None):
+        self.book, self.account_id, self.app = book, account_id, app
         self.ticked: set[str] = set()
         self.lines: list[money.Line] = []
         acct = book.accounts.get(account_id)
@@ -151,6 +152,7 @@ class ReconcileDialog(ModalDialog):
         b.grid(row=3, column=0, columnspan=4, sticky="w")
         ttk.Button(b, text="Tick all", command=lambda: self._tick_all(True)).pack(side="left")
         ttk.Button(b, text="Untick all", command=lambda: self._tick_all(False)).pack(side="left", padx=6)
+        ttk.Button(b, text="Tick from Statement File\u2026", command=self._from_file).pack(side="left", padx=(12, 0))
         self.v_totals = tk.StringVar()
         ttk.Label(f, textvariable=self.v_totals, style="Bold.TLabel").grid(row=4, column=0, columnspan=4, sticky="w",
                                                                            pady=(8, 0))
@@ -185,6 +187,45 @@ class ReconcileDialog(ModalDialog):
             self.tree.set(iid, "tick", "✔" if iid in self.ticked else "")
         self._totals()
         return "break"
+
+    def _from_file(self) -> None:
+        """Read the bank's statement (CSV or PDF, as on the Expenses tab) and tick what matches."""
+        p = filedialog.askopenfilename(parent=self, title="The bank statement for this reconcile",
+                                       filetypes=[("Bank statements", "*.csv *.pdf"), ("All files", "*.*")])
+        if not p:
+            return
+        path, through = Path(p), self._through()
+        try:
+            if path.suffix.lower() == ".csv":
+                headers, rows = bank.read_csv(path)
+                saved = ((self.app.settings.data.get("bank_columns") if self.app else None) or {}).get(
+                    "|".join(headers)) or {}
+                cols = {k: v for k, v in saved.items() if k in bank.FIELDS} or bank.guess_columns(headers)
+                found = bank.lines_from_csv(rows, cols, bool(saved.get("out_is_positive")))
+            else:
+                found = bank.lines_from_text(bank.statement_text(path), self.book.company.year)
+        except Exception as exc:  # noqa: BLE001 - an unreadable statement is reported, never fatal
+            messagebox.showwarning("Reconcile", f"The statement couldn't be read:\n{exc}", parent=self)
+            return
+        if through is not None:
+            found = [s for s in found if s.line_date <= through]
+        if not found:
+            messagebox.showinfo("Reconcile", "No items were read from that statement. If it's a CSV, import it "
+                                "once on the Expenses tab (Bank Statement) to choose its columns, then try again.",
+                                parent=self)
+            return
+        keys, unmatched = money.match_statement(self.lines, found)
+        self.ticked |= keys
+        for k in keys:
+            self.tree.set(k, "tick", "\u2714")
+        self._totals()
+        msg = f"Ticked {len(keys)} of the {len(found)} items on the statement."
+        if unmatched:
+            msg += ("\n\nThese aren't in TimeBooks yet (a bank fee is an expense; a deposit or interest goes under "
+                    "Money In / Out). Add them, then reconcile again:\n\n" + "\n".join(
+                        f"  {s.line_date:%m/%d}  {s.description[:40]}  {_signed(s.amount)}" for s in unmatched[:10])
+                    + (f"\n  ... and {len(unmatched) - 10} more" if len(unmatched) > 10 else ""))
+        messagebox.showinfo("Reconcile", msg, parent=self)
 
     def _tick_all(self, on: bool) -> None:
         self.ticked = {ln.key for ln in self.lines} if on else set()
@@ -486,7 +527,7 @@ class AccountsTab(PinLockable, ttk.Frame):
         if not aid:
             messagebox.showinfo("Reconcile", "Choose the account to reconcile.", parent=self)
             return
-        r = ReconcileDialog(self, self.book, aid).show()
+        r = ReconcileDialog(self, self.book, aid, self.app).show()
         if r is None:
             return
         through, st, chosen = r

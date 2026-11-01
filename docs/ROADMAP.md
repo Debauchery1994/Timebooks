@@ -30,8 +30,14 @@ checks, and keeping track of what the business spends and takes in, all in one w
 
 ## Coming next
 
-### 1.6 — The shop: jobs, time off and sales
+### 1.6 — The shop: year end, jobs, time off and sales
 Built as one release, because jobs, customers and sales share the same records.
+
+**Year end**
+- A year-end checklist that walks through reconciling December, closing the books, annual statements and
+  1099 totals, the new year's workbook and a backup
+- Reconcile from the bank's statement file: matching items are ticked for you
+- A warning when the last backup is getting old or the backup folder isn't connected
 
 **Jobs and time off**
 - **Jobs**: tag hours, parts and mileage to a job or customer; per-worker commission rates; see what each job cost

@@ -235,3 +235,27 @@ def all_backups(dest_root: str | Path) -> list[Path]:
         return []
     found = [p for d in root.iterdir() if d.is_dir() for p in list_backups(dest_root, d.name)]
     return sorted(found, key=lambda p: p.stem[-17:], reverse=True)
+
+
+STALE_DAYS = 7
+
+
+def health(backup_dir: str, last_backup: str, now: datetime | None = None, encrypted: bool = False,
+           key_saved: bool = True) -> str:
+    """A short warning about backups for the status bar, or "" when all is well. `last_backup` is the ISO date-time
+    of the last backup ("" = never)."""
+    now = now or datetime.now()
+    if not backup_dir:
+        return "No backup folder set"
+    if not Path(backup_dir).is_dir():
+        return "Backup folder not connected"
+    if encrypted and not key_saved:
+        return "Backup password needed on this PC"
+    try:
+        last = datetime.fromisoformat(last_backup) if last_backup else None
+    except ValueError:
+        last = None
+    if last is None:
+        return "No backup yet"
+    days = (now - last).days
+    return f"Last backup {days} days ago" if days >= STALE_DAYS else ""

@@ -379,6 +379,10 @@ class EmployeesTab(PinLockable, ttk.Frame):
                                  "another program. Close it and try again.", parent=self)
             return
         self.app.status(f"Exported {pdf.name} and {xlsx.name}")
+        if only is None and book.path is not None:   # everyone: the year-end checklist counts this step done
+            self.app.settings.data.setdefault("statements_exported", {})[str(book.path)] = \
+                date.today().strftime("%m/%d/%Y")
+            self.app.settings.save()
         if messagebox.askyesno("Export Annual Statements",
                                f"Saved to {folder}:\n\n  {pdf.name}  (printable statements)\n  {xlsx.name}  "
                                f"(spreadsheet for the tax professional)\n\nOpen the PDF now?", parent=self):

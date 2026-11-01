@@ -127,3 +127,21 @@ class PayBillGuardTests(unittest.TestCase):
         self.assertEqual([e.expense_id for e in vp.unpaid_bills(b, napa)], ["X0101"])
         b.company.closed_through = "2026-03-15"
         self.assertEqual(vp.unpaid_bills(b, napa), [])
+
+
+class StatementMatchTests(unittest.TestCase):
+    def test_statement_ticks_matching_items(self) -> None:
+        from timecard.bank import BankLine
+        b = _book()
+        open_lines = money.uncleared(b, "A01", date(2026, 3, 31))
+        statement = [
+            BankLine(date(2026, 1, 2), "DEPOSIT", D("1200")),
+            BankLine(date(2026, 1, 4), "SHELL OIL", D("-40")),
+            BankLine(date(2026, 2, 20), "CHECK 1002", D("-100")),     # cashed six weeks after it was written
+            BankLine(date(2026, 1, 13), "TRANSFER TO SAVINGS", D("500"), sure=False),   # direction only guessed
+            BankLine(date(2026, 1, 31), "SERVICE FEE", D("-12")),     # not in TimeBooks yet
+            BankLine(date(2026, 1, 20), "SHELL OIL", D("-40")),       # a second 40.00: the first is taken
+        ]
+        keys, unmatched = money.match_statement(open_lines, statement)
+        self.assertEqual(keys, {"ent:M0001", "exp:X0001", "chk:1002", "ent:M0003"})
+        self.assertEqual([s.description for s in unmatched], ["SHELL OIL", "SERVICE FEE"])

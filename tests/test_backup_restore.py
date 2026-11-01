@@ -63,3 +63,16 @@ class EncryptedBackupTests(unittest.TestCase):
         self.assertEqual(backup.restore_receipts(root, "Shop Timecards 2026", new_pc, "correct horse"), (1, 0))
         self.assertEqual((new_pc.parent / "Receipts" / "2026" / "napa.jpg").read_bytes(), b"\xff\xd8 receipt picture")
         self.assertEqual(backup.restore_receipts(root, "Shop Timecards 2026", new_pc, "correct horse"), (0, 0))
+
+
+class HealthTests(unittest.TestCase):
+    def test_backup_health_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            now = datetime(2026, 11, 10, 9, 0)
+            self.assertEqual(backup.health("", "", now), "No backup folder set")
+            self.assertEqual(backup.health(str(Path(d) / "gone"), "", now), "Backup folder not connected")
+            self.assertEqual(backup.health(d, "", now), "No backup yet")
+            self.assertEqual(backup.health(d, "2026-11-08T17:00:00", now), "")
+            self.assertEqual(backup.health(d, "2026-11-01T08:00:00", now), "Last backup 9 days ago")
+            self.assertEqual(backup.health(d, "2026-11-09T08:00:00", now, encrypted=True, key_saved=False),
+                             "Backup password needed on this PC")
