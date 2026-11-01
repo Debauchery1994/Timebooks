@@ -10,7 +10,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 from ..models import TimeEntry
-from .. import advances, calc, checks
+from .. import advances, calc, checks, pto
 from ..storage import TimecardBook
 from .common import (
     F, FlowFrame, ScrollFrame, fmt_hours, fmt_money, fmt_period, is_salaried, open_file, paint_cell, period_index_for,
@@ -115,6 +115,11 @@ class TimeCardTab(PinLockable, ttk.Frame):
         ttk.Label(self.adv_box, text="Advance owed", style="CardMuted.TLabel").pack(anchor="e")
         self.v_advance = tk.StringVar(value="")
         ttk.Label(self.adv_box, textvariable=self.v_advance, style="CardBig.TLabel").pack(anchor="e")
+        # the person's PTO left this year (1.6), when the company tracks PTO
+        self.pto_box = ttk.Frame(foot, style="CardInner.TFrame")
+        ttk.Label(self.pto_box, text="PTO left (hours)", style="CardMuted.TLabel").pack(anchor="e")
+        self.v_pto = tk.StringVar(value="")
+        ttk.Label(self.pto_box, textvariable=self.v_pto, style="CardBig.TLabel").pack(anchor="e")
 
     def _show_advance(self) -> None:
         eid = self.selected_eid() if self.book is not None else None
@@ -124,6 +129,13 @@ class TimeCardTab(PinLockable, ttk.Frame):
             self.adv_box.pack(side="right")
         else:
             self.adv_box.pack_forget()
+        emp = self.book.employees.get(eid) if eid else None
+        bal = pto.balance(self.book, emp) if emp is not None else None
+        if bal is not None and bal.allowance:
+            self.v_pto.set(f"{bal.left:.2f}")
+            self.pto_box.pack(side="right", padx=(0, 24))
+        else:
+            self.pto_box.pack_forget()
 
     def _layout_footer(self, show_leave: bool = False) -> None:
         """Regular / Overtime / Total when overtime is enabled, otherwise just Total; plus Time off for salaried

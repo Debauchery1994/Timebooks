@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..models import Employee
-from .. import advances, calc, money, statements, timeclock
+from .. import advances, calc, money, pto, statements, timeclock
 from ..storage import TimecardBook
 from .common import (
     F, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_type_label, salary_amount_text,
@@ -331,6 +331,13 @@ class EmployeesTab(PinLockable, ttk.Frame):
         ttk.Label(form, text="Tax form").grid(row=r, column=0, sticky="w", pady=3)
         w9.grid(row=r, column=1, sticky="w", pady=3)
         r += 1
+        self.v_hired = tk.StringVar(value="")
+        ttk.Label(form, text="Hired").grid(row=r, column=0, sticky="w", pady=3)
+        hired = ttk.Frame(form)
+        ttk.Entry(hired, textvariable=self.v_hired, width=12).pack(side="left")
+        ttk.Label(hired, text="  (for PTO)", style="Muted.TLabel").pack(side="left")
+        hired.grid(row=r, column=1, sticky="w", pady=3)
+        r += 1
         self.v_rate = tk.StringVar(value="Rate on file: -")
         ttk.Label(form, textvariable=self.v_rate, style="Muted.TLabel", wraplength=300, justify="left").grid(
             row=r, column=1, sticky="w", pady=(6, 0))
@@ -452,9 +459,11 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.notes.delete("1.0", "end")
         self.notes.insert("1.0", e.notes)
         self.v_rate.set("Rate on file: " + ("Yes" if self.book.has_pay_rate(e.employee_id) else "No")
-                        + "   Clock PIN: " + ("set" if e.clock_pin else "none") + self._advances_line(e))
+                        + "   Clock PIN: " + ("set" if e.clock_pin else "none") + self._advances_line(e)
+                        + (f"\n{pto.describe(self.book, e)}" if pto.describe(self.book, e) else ""))
         self.v_w9.set(e.w9_on_file)
         self.v_w9_date.set(e.w9_date.isoformat() if e.w9_date else "")
+        self.v_hired.set(e.hire_date.isoformat() if e.hire_date else "")
         self.btn_deact.configure(text="No Longer With Company" if e.active else "Reactivate")
 
     def _advanced_text(self, eid: str) -> str:
@@ -488,6 +497,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_rate.set("Rate on file: -")
         self.v_w9.set(False)
         self.v_w9_date.set("")
+        self.v_hired.set("")
         self.btn_deact.configure(text="No Longer With Company")
 
     def _show_basis(self) -> None:
@@ -512,11 +522,17 @@ class EmployeesTab(PinLockable, ttk.Frame):
                 return None
         elif self.v_w9.get():
             w9_date = date.today()
+        try:
+            hired = parse_date(self.v_hired.get()) if self.v_hired.get().strip() else None
+        except ValueError as exc:
+            messagebox.showwarning("Employees", f"Hired: {exc}", parent=self)
+            return None
         return dict(first_name=first, last_name=last, address1=self.v["address1"].get().strip(),
                     address2=self.v["address2"].get().strip(), pay_type=self.v["pay_type"].get() or "Hourly",
                     salary_basis=self.v["salary_basis"].get() or "Annual",
                     active=bool(self.v_active.get()), notes=self.notes.get("1.0", "end").strip(),
-                    w9_on_file=bool(self.v_w9.get()), w9_date=w9_date if self.v_w9.get() else None)
+                    w9_on_file=bool(self.v_w9.get()), w9_date=w9_date if self.v_w9.get() else None,
+                    hire_date=hired)
 
     def add(self) -> None:
         vals = self._form_values()

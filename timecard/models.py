@@ -87,6 +87,9 @@ class Company:
     check_background_fade: int = 18
     # Which copy of the workbook this is (1.5), written on every save so a PC copy and a USB copy can be compared:
     # the workbook's own id, the ids of its last saves (newest first), and where / when it was last saved.
+    # PTO balances (1.6): hours given each Jan 1 once past the waiting period; 0 = PTO isn't tracked.
+    pto_allowance_hours: float = 0.0
+    pto_waiting_months: int = 12
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -113,6 +116,7 @@ class Employee:
     w9_on_file: bool = False   # a signed W-9 is on file (kept on paper; no tax IDs stored here)
     w9_date: date | None = None
     advance_per_check: Decimal = Decimal("0")   # taken off each paycheck until cash advances are paid back (1.5)
+    hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
 
     @property
     def display_name(self) -> str:

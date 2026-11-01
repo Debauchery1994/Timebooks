@@ -37,7 +37,7 @@ FMT_HOURS = "0.00"
 
 EMPLOYEE_HEADERS = ["EmployeeID", "FirstName", "LastName", "Address1", "Address2",
                     "PayType", "PayRate", "Active", "Notes", "SalaryBasis", "ClockPin", "W9OnFile", "W9Date",
-                    "AdvancePerCheck"]
+                    "AdvancePerCheck", "HireDate"]
 TIMELOG_HEADERS = ["Date", "EmployeeID", "Employee", "In1", "Out1", "In2", "Out2",
                    "LunchDeductMin", "Hours", "Notes", "SalaryHours", "HoursType", "In3", "Out3"]
 PAYROLL_HEADERS = ["CheckNumber", "CheckDate", "PeriodStart", "PeriodEnd", "EmployeeID", "Employee",
@@ -79,9 +79,10 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #   5 = 1.3.0 (part 2): Recurring and Mileage sheets, Expenses RecurringID / PersonID, the Owner pay type
 #   6 = 1.3.2: TimeLog In3 / Out3 (third punch pair); Employees ClockPin / W9OnFile / W9Date; clock_* settings
 #   7 = 1.4: Vendors, Accounts and VendorPayments sheets; Expenses AccountID
-#   8 = 1.5: Advances, ExpenseSplits, AccountEntries, Reconciliations, Cleared and History sheets; Employees AdvancePerCheck; Payroll
-#       AdvanceRepaid; check_background_fade and the save stamp (workbook_id, save_ids, last_saved_*)
-SCHEMA_VERSION = 8
+#   8 = 1.5: Advances, ExpenseSplits, AccountEntries, Reconciliations, Cleared and History sheets; Employees
+#       AdvancePerCheck; Payroll AdvanceRepaid; check_background_fade and the save stamp (workbook_id, save_ids, ...)
+#   9 = 1.6: Employees HireDate; pto_allowance_hours / pto_waiting_months
+SCHEMA_VERSION = 9
 META_KEYS = ("schema_version", "app_version")
 
 # Hours WORKED (column I): 0 for PTO/Holiday/Sick/Closed (L); the typed salary hours (K) when set; else the three
@@ -477,6 +478,7 @@ class TimecardBook:
             w9_on_file=_to_bool(r.get("w9onfile")),
             w9_date=_to_date(r.get("w9date")),
             advance_per_check=max(calc.money(_to_decimal(r.get("advancepercheck"))), Decimal("0")),
+            hire_date=_to_date(r.get("hiredate")),
         )
 
     @staticmethod
@@ -743,7 +745,7 @@ class TimecardBook:
                 row[1].number_format = "@"
 
     def _write_employees(self, ws: Worksheet) -> None:
-        _write_header(ws, EMPLOYEE_HEADERS, [12, 14, 16, 28, 28, 10, 12, 8, 30, 12, 14, 10, 12, 14])
+        _write_header(ws, EMPLOYEE_HEADERS, [12, 14, 16, 28, 28, 10, 12, 8, 30, 12, 14, 10, 12, 14, 12])
         for emp in sorted(self.employees.values(), key=lambda e: e.employee_id):
             ws.append([emp.employee_id, emp.first_name, emp.last_name, emp.address1, emp.address2,
                        emp.pay_type, float(calc.money(emp.pay_rate)),
@@ -751,9 +753,11 @@ class TimecardBook:
                        ("Per Period" if calc.salary_is_per_period(emp) else "Annual")
                        if emp.pay_type.strip().lower() == "salary" else "",
                        emp.clock_pin, "Yes" if emp.w9_on_file else "No", emp.w9_date,
-                       float(emp.advance_per_check)])
+                       float(emp.advance_per_check), emp.hire_date])
             if emp.w9_date:
                 ws.cell(ws.max_row, 13).number_format = FMT_DATE
+            if emp.hire_date:
+                ws.cell(ws.max_row, 15).number_format = FMT_DATE
             _fmt_row(ws, ws.max_row, {7: FMT_MONEY, 14: FMT_MONEY})
 
     def _write_timelog(self, ws: Worksheet) -> None:

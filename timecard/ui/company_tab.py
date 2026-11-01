@@ -58,6 +58,8 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Time off", "pto_paid", "PTO", "bool", "Pay hourly people for PTO hours"),
         ("Time off", "holiday_paid", "Holiday", "bool", "Pay hourly people for holiday hours"),
         ("Time off", "sick_paid", "Sick", "bool", "Pay hourly people for sick hours"),
+        ("Time off", "pto_allowance_hours", "PTO per year (hours, 0 = off)", "float", None),
+        ("Time off", "pto_waiting_months", "PTO starts after (months)", "int", None),
         ("Checks", "check_layout", "Check layout", "radio", CHECK_LAYOUTS),
         ("Checks", "manual_sheet_width", "Sheet width (inches)", "float", None),
         ("Checks", "manual_sheet_height", "Sheet height (inches)", "float", None),
