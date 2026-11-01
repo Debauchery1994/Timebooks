@@ -30,8 +30,7 @@ checks, and keeping track of what the business spends and takes in, all in one w
 
 ## Coming next
 
-### 1.6 — The shop: year end, jobs, time off and sales
-Built as one release, because jobs, customers and sales share the same records.
+### 1.6 — The shop: year end, repair orders, time off and sales tax
 
 **Year end**
 - A year-end checklist that walks through reconciling December, closing the books, annual statements and
@@ -39,18 +38,23 @@ Built as one release, because jobs, customers and sales share the same records.
 - Reconcile from the bank's statement file: matching items are ticked for you
 - A warning when the last backup is getting old or the backup folder isn't connected
 
-**Jobs and time off**
-- **Jobs**: tag hours, parts and mileage to a job or customer; per-worker commission rates; see what each job cost
-  and what it brought in
+**Repair orders and pay**
+- **Repair orders**: each job's customer, vehicle, labor, parts, how they paid and each mechanic's book hours; tag
+  parts bought for a job and see what each job cost and brought in
+- **Flat-rate workers**: paid for the book hours on their repair orders, with time off at a separately agreed rate
 - **PTO balances**: hours earned, used and left, with a yearly allowance after a waiting period
 
-**Sales**
-- Record sales and deposits; simple numbered invoices you can print, save or email from your own email program
-- Who owes what, with 30/60/90-day aging and printable customer statements
+**People**
+- W-9 details and contact information for each person, with tax ID numbers stored encrypted under their own
+  password
+
+**Sales tax**
+- A sales tax percent on each sale, charged on parts and/or labor
 - Sales tax report: collected vs. paid for each filing period
 
 ### 1.7 — Reports and taxes
-- Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
+- Profit & loss by month, quarter or year; spending by category and vendor; repair order sales by month and
+  customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
 - Equipment and assets list with purchase records, for depreciation and appraisals
@@ -61,16 +65,6 @@ Built as one release, because jobs, customers and sales share the same records.
 - Several businesses in one app, each with its own workbook
 - First-run setup wizard, in-app help, and a code-signed installer
 - Monthly budgets by category
-
-## Ideas for later
-
-- Reading data from shop estimating software instead of building estimates into TimeBooks
-- Direct-deposit (ACH) files for the bank
-- Positive pay: send the bank the list of checks written so it only pays those (needs the bank's own file format)
-- Importing records from other bookkeeping programs when switching mid-year
-- Other languages
-- A day that is part worked and part time off
-- An optional password-protected workbook (at the cost of opening it in other spreadsheet apps)
 
 ## Not planned
 
