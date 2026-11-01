@@ -425,6 +425,8 @@ def pay_type_label(pay_type: str, salary_basis: str = "Annual") -> str:
     """Display label for the stored PayType value ("Hourly" / "Salary") and, for salaries, its basis."""
     if (pay_type or "").strip().lower() == "owner":
         return "Owner"
+    if (pay_type or "").strip().lower() == "flat rate":
+        return "Flat rate"
     if (pay_type or "").strip().lower() != "salary":
         return "Hourly"
     per_period = (salary_basis or "").strip().lower().replace(" ", "") == "perperiod"
@@ -436,6 +438,12 @@ def salary_amount_text(emp: Employee, company: Company) -> str:
     if calc.salary_is_per_period(emp):
         return f"a salary per pay period ({company.pay_period.lower()})"
     return "an annual salary"
+
+
+def pay_kind(emp: Employee) -> str:
+    """What the pay rate means: "hourly" | "salary" | "flat" (per book hour) | "owner"."""
+    t = (emp.pay_type or "").strip().lower()
+    return {"salary": "salary", "flat rate": "flat", "owner": "owner"}.get(t, "hourly")
 
 
 def is_salaried(emp: Employee) -> bool:

@@ -12,8 +12,8 @@ from ..models import Employee
 from .. import advances, calc, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
 from .common import (
-    F, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_type_label, salary_amount_text,
-    style_tree,
+    F, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
+    salary_amount_text, style_tree,
 )
 from .dialogs import BackupDialog, ExportStatementsDialog
 from .pin import PinLockable
@@ -28,14 +28,15 @@ class PayRateDialog(ModalDialog):
     def __init__(self, master, book: TimecardBook, emp: Employee):
         self.book, self.emp = book, emp
         self.salaried = is_salaried(emp)
+        self.flat = calc.is_flat_rate(emp)
         self.per_period = self.salaried and calc.salary_is_per_period(emp)
         super().__init__(master, ("Set Salary per Pay Period" if self.per_period else "Set Annual Salary")
-                         if self.salaried else "Set Hourly Rate")
+                         if self.salaried else "Set Flat Rate" if self.flat else "Set Hourly Rate")
 
     def body(self, f):
         period = self.book.company.pay_period.lower()
         what = (f"salary per pay period ({period})" if self.per_period else "annual salary") if self.salaried \
-            else "hourly rate"
+            else "flat rate (paid per book hour on repair orders)" if self.flat else "hourly rate"
         ttk.Label(f, text=f"Set the {what} for {self.emp.full_name}.").grid(row=0, column=0, columnspan=2,
                                                                             sticky="w")
         ttk.Label(f, text="The rate is saved in the workbook and is never shown on screen.",
@@ -43,7 +44,7 @@ class PayRateDialog(ModalDialog):
         self.e1 = ttk.Entry(f, show="\u2022", width=20)
         self.e2 = ttk.Entry(f, show="\u2022", width=20)
         label = ("Salary per pay period" if self.per_period else "Annual salary") if self.salaried \
-            else "Hourly rate"
+            else "Flat rate per book hour" if self.flat else "Hourly rate"
         ttk.Label(f, text=label).grid(row=2, column=0, sticky="w", pady=4)
         self.e1.grid(row=2, column=1, sticky="w", pady=4)
         ttk.Label(f, text=f"Confirm {label.lower()}").grid(row=3, column=0, sticky="w", pady=4)
@@ -77,6 +78,39 @@ class PayRateDialog(ModalDialog):
         self.e1.delete(0, "end")
         self.e2.delete(0, "end")
         self.result = True
+        return True
+
+
+class PtoRateDialog(ModalDialog):
+    """Masked entry for a flat-rate worker's negotiated PTO rate (per PTO hour). 0 / blank = PTO unpaid.
+    result = the rate (built in apply). Like the pay rate, it's never displayed."""
+
+    def __init__(self, master, emp: Employee):
+        self.emp = emp
+        super().__init__(master, "Set PTO Rate")
+
+    def body(self, f):
+        ttk.Label(f, text=f"The hourly rate {self.emp.full_name} is paid for PTO hours (agreed separately from the "
+                  "flat rate). Leave it blank or 0 if PTO isn't paid. It's saved in the workbook and never shown.",
+                  style="Muted.TLabel", wraplength=360).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.e1, self.e2 = ttk.Entry(f, show="\u2022", width=20), ttk.Entry(f, show="\u2022", width=20)
+        for r, (label, e) in enumerate((("PTO rate per hour", self.e1), ("Confirm", self.e2)), start=1):
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=4, padx=(0, 10))
+            e.grid(row=r, column=1, sticky="w", pady=4)
+        return self.e1
+
+    def apply(self) -> bool:
+        a, b = self.e1.get().strip(), self.e2.get().strip()
+        try:
+            rate = parse_money(a) if a else Decimal("0")
+        except ValueError:
+            rate = None
+        if rate is None or rate < 0 or a != b:
+            messagebox.showwarning("Set PTO Rate", "Enter the same amount (0 or more) in both boxes.", parent=self)
+            self.e1.delete(0, "end")
+            self.e2.delete(0, "end")
+            return False
+        self.result = rate
         return True
 
 
@@ -474,6 +508,8 @@ class EmployeesTab(PinLockable, ttk.Frame):
         ttk.Radiobutton(pt, text="Hourly", value="Hourly", variable=self.v["pay_type"]).pack(side="left")
         ttk.Radiobutton(pt, text="Salaried", value="Salary", variable=self.v["pay_type"]).pack(side="left",
                                                                                               padx=(12, 0))
+        ttk.Radiobutton(pt, text="Flat rate", value="Flat rate", variable=self.v["pay_type"]).pack(side="left",
+                                                                                              padx=(12, 0))
         ttk.Radiobutton(pt, text="Owner", value="Owner", variable=self.v["pay_type"]).pack(side="left", padx=(12, 0))
         r += 1
         self.lbl_basis = ttk.Label(form, text="Salary is")
@@ -526,6 +562,9 @@ class EmployeesTab(PinLockable, ttk.Frame):
         r += 1
         ttk.Button(form, text="Set Pay Rate\u2026", command=self.set_pay_rate).grid(row=r, column=0, columnspan=2,
                                                                                 sticky="ew", pady=(8, 0))
+        r += 1
+        ttk.Button(form, text="Set PTO Rate (flat rate)\u2026", command=self.set_pto_rate).grid(
+            row=r, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         r += 1
         ttk.Button(form, text="Set Clock PIN\u2026", command=self.set_clock_pin).grid(row=r, column=0, columnspan=2,
                                                                                   sticky="ew", pady=(8, 0))
@@ -636,6 +675,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.notes.delete("1.0", "end")
         self.notes.insert("1.0", e.notes)
         self.v_rate.set("Rate on file: " + ("Yes" if self.book.has_pay_rate(e.employee_id) else "No")
+                        + (("   PTO rate: " + ("Yes" if e.pto_rate else "No")) if calc.is_flat_rate(e) else "")
                         + "   Clock PIN: " + ("set" if e.clock_pin else "none") + self._advances_line(e)
                         + (f"\n{pto.describe(self.book, e)}" if pto.describe(self.book, e) else "")
                         + (f"\nW-9 tax ID {taxid.masked(e)}" if e.tin_last4 else ""))
@@ -737,10 +777,11 @@ class EmployeesTab(PinLockable, ttk.Frame):
         new = dataclasses.replace(cur, **vals)
         basis_changed = (is_salaried(cur) and is_salaried(new)
                          and calc.salary_is_per_period(cur) != calc.salary_is_per_period(new))
-        type_changed = ((is_salaried(cur) != is_salaried(new) or basis_changed)
-                        and self.book.has_pay_rate(cur.employee_id))
+        kinds = {pay_kind(cur), pay_kind(new)} - {"owner"}   # the rate means something else: enter it again
+        type_changed = ((len(kinds) == 2 or basis_changed) and self.book.has_pay_rate(cur.employee_id))
         if type_changed:
-            want = salary_amount_text(new, self.book.company) if is_salaried(new) else "an hourly rate"
+            want = salary_amount_text(new, self.book.company) if is_salaried(new) else \
+                "a flat rate per book hour" if calc.is_flat_rate(new) else "an hourly rate"
             old_label = pay_type_label(cur.pay_type, cur.salary_basis)
             new_label = pay_type_label(new.pay_type, new.salary_basis)
             if not messagebox.askokcancel(
@@ -837,6 +878,23 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.app.refresh_employees()
         self.app.status(f"{emp.full_name} owes {fmt_money(advances.balance(self.book, emp.employee_id))} on cash "
                         f"advances.{self.app.save_hint()}")
+
+    def set_pto_rate(self) -> None:
+        if self.selected is None:
+            messagebox.showinfo("Set PTO Rate", "Select an employee first.", parent=self)
+            return
+        emp = self.book.employees[self.selected]
+        if not calc.is_flat_rate(emp):
+            messagebox.showinfo("Set PTO Rate", "A PTO rate is only for flat-rate workers (hourly people are paid "
+                                "their hourly rate for PTO, per Company Settings > Time off).", parent=self)
+            return
+        rate = PtoRateDialog(self, emp).show()
+        if rate is None:
+            return
+        self.book.upsert_employee(dataclasses.replace(emp, pto_rate=rate))
+        self.app.mark_dirty()
+        self.app.refresh_employees()
+        self.app.status(f"PTO rate saved for {emp.full_name}.{self.app.save_hint()}")
 
     def set_pay_rate(self) -> None:
         if self.selected is None:

@@ -9,7 +9,7 @@ from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
 from ..models import HoursSummary, PayrollRecord
-from .. import advances, calc, checks, money, vendor_payments
+from .. import advances, calc, checks, money, repairs, vendor_payments
 from .common import (
     FlowFrame, THREE_UP_LAYOUTS, _has_pay_hours, fmt_hours, fmt_money, fmt_period, is_salaried, open_file, parse_date,
     parse_money, period_index_for, style_tree,
@@ -164,7 +164,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         start, end = period
         paid = {r.employee_id for r in self.book.records_for_period(start, end) if not r.voided}
         return {e.employee_id for e in self.book.active_employees()
-                if not is_salaried(e) and not calc.is_owner(e) and e.employee_id not in paid
+                if not is_salaried(e) and not calc.is_owner(e) and not calc.is_flat_rate(e) and e.employee_id not in paid
                 and _has_pay_hours(calc.summarize_hours(self.book.entries_for(e.employee_id, start, end),
                                                         self.book.company, start, end))}
 
@@ -236,6 +236,12 @@ class PayrollTab(PinLockable, ttk.Frame):
             return f"Salary {span}" + (f" \u00b7 {hours.total:.2f} hrs" if hours.total else "")
         return f"Contract labor {span} \u00b7 {hours.total:.2f} hrs{off}"
 
+    @staticmethod
+    def flat_memo(start: date, end: date, book_hrs: Decimal, pto_hrs: Decimal) -> str:
+        span = f"{start:%m/%d}\u2013{end:%m/%d/%Y}" if start.year == end.year else \
+            f"{start:%m/%d/%Y}\u2013{end:%m/%d/%Y}"
+        return f"Flat rate {span} \u00b7 {book_hrs:.2f} book hrs" + (f" + {pto_hrs:.2f} PTO" if pto_hrs else "")
+
     def _compute(self, item: dict, check_number: int, check_date: date) -> PayrollRecord:
         """The check for a preview row. The advance paid back is held to what the person owes right now."""
         start, end = self.preview_period
@@ -243,7 +249,9 @@ class PayrollTab(PinLockable, ttk.Frame):
         return calc.compute_payroll(item["emp"], item["hours"], self.book.company, check_number=check_number,
                                     check_date=check_date, period_start=start, period_end=end,
                                     other_deductions=item["other"], memo=item["memo"],
-                                    advance_repaid=min(item.get("advance", Decimal("0")), owed))
+                                    advance_repaid=min(item.get("advance", Decimal("0")), owed),
+                                    book_hours=item.get("book_hours", Decimal("0")),
+                                    pto_hours=item.get("pto_hours", Decimal("0")))
 
     def _plan_advance(self, item: dict, check_date: date) -> None:
         """Fill in the advance paid back: the person's per-check amount, but never more than they owe or than the
@@ -274,16 +282,24 @@ class PayrollTab(PinLockable, ttk.Frame):
                 continue
             entries = self.book.entries_for(emp.employee_id, start, end)
             hours = calc.summarize_hours(entries, self.book.company, start, end)
-            if not _has_pay_hours(hours) and not is_salaried(emp):   # salaried people are paid every period
+            flat = calc.is_flat_rate(emp)   # paid book hours on repair orders (+ PTO at their own rate), not clock hours
+            book_hrs = repairs.book_hours(self.book, emp.employee_id, start, end) if flat else Decimal("0")
+            pto_hrs = repairs.pto_hours(self.book, emp.employee_id, start, end) if flat and emp.pto_rate \
+                else Decimal("0")
+            if flat and not (book_hrs or pto_hrs):
+                no_hours.append(emp)
+                continue
+            if not flat and not _has_pay_hours(hours) and not is_salaried(emp):   # salaried: paid every period
                 no_hours.append(emp)
                 continue
             if not self.book.has_pay_rate(emp.employee_id):
                 no_rate.append(emp.full_name)
                 continue
-            other, memo, adv = keep.get(emp.employee_id, (Decimal("0"), self.default_memo(
-                start, end, hours, is_salaried(emp)), None))
+            memo0 = self.flat_memo(start, end, book_hrs, pto_hrs) if flat else \
+                self.default_memo(start, end, hours, is_salaried(emp))
+            other, memo, adv = keep.get(emp.employee_id, (Decimal("0"), memo0, None))
             item = dict(emp=emp, hours=hours, other=other, memo=memo, dup=emp.employee_id in already, advance=adv,
-                        advance_typed=adv is not None)
+                        advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs)
             if adv is None:
                 self._plan_advance(item, cd)
             item["record"] = self._compute(item, 0, cd)

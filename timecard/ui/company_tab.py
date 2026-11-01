@@ -33,6 +33,9 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Company", "address1", "Address line 1", "str", None),
         ("Company", "address2", "City, State ZIP", "str", None),
         ("Company", "phone", "Phone", "str", None),
+        ("Company", "sales_tax_rate", "Sales tax rate (%)", "float", None),
+        ("Company", "tax_parts", "Sales tax on", "bool", "Parts"),
+        ("Company", "tax_labor", "", "bool", "Labor (confirm with your tax professional)"),
         ("Bank", "bank_name", "Bank name", "str", None),
         ("Bank", "bank_address", "Bank address", "str", None),
         ("Bank", "routing_number", "Routing number", "secret", None),
@@ -79,6 +82,7 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Features", "use_payroll", "Payroll checks", "bool", "Pay people and print checks (Pay & Checks tab)"),
         ("Features", "use_expenses", "Expenses", "bool", "Record money spent, with receipts (Expenses tab)"),
         ("Features", "use_vendors", "Vendors", "bool", "Vendors, unknown vendors and vendor checks (Vendors tab)"),
+        ("Features", "use_jobs", "Repair orders", "bool", "Jobs and sales, flat-rate book hours (Repair Orders tab)"),
         ("Locked by PIN", "lock_timecard", "Time Card", "bool", "Lock the Time Card tab"),
         ("Locked by PIN", "lock_employees", "Employees", "bool", "Lock the Employees tab"),
         ("Locked by PIN", "lock_yearlog", "Year Log", "bool", "Lock the Year Log tab"),
@@ -86,6 +90,7 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Locked by PIN", "lock_expenses", "Expenses", "bool", "Lock the Expenses tab"),
         ("Locked by PIN", "lock_vendors", "Vendors", "bool", "Lock the Vendors tab"),
         ("Locked by PIN", "lock_accounts", "Accounts", "bool", "Lock the Accounts tab"),
+        ("Locked by PIN", "lock_jobs", "Repair Orders", "bool", "Lock the Repair Orders tab"),
         ("Advanced", "federal_withholding_pct", "Federal withholding %", "float", None),
         ("Advanced", "state_withholding_pct", "State withholding %", "float", None),
         ("Advanced", "social_security_pct", "Social Security %", "float", None),
@@ -507,6 +512,8 @@ class CompanyTab(PinLockable, ttk.Frame):
             errors.append("Default lunch deduct must be 0 to 240 minutes.")
         if changes.get("clock_enabled") and not 1024 <= changes.get("clock_port", 8770) <= 65535:
             errors.append("Clock-in port must be between 1024 and 65535.")
+        if not 0 <= changes.get("sales_tax_rate", 0) <= 20:
+            errors.append("Sales tax rate must be between 0 and 20%.")
         if not 0 <= changes.get("mileage_rate", 0.7) <= 5:
             errors.append("Mileage rate must be between $0 and $5 a mile.")
         if not all(0 <= changes.get(k, 8) <= 24 for k in ("pto_hours", "holiday_hours", "sick_hours")):

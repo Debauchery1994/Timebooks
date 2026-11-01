@@ -35,6 +35,7 @@ from .company_tab import CompanyTab
 from .expenses_tab import ExpensesTab
 from .vendors_tab import VendorsTab
 from .accounts_tab import AccountsTab
+from .jobs_tab import JobsTab
 from .year_end_dialog import YearEndDialog
 from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog, StartPositionDialog
 from .employees_tab import EmployeesTab
@@ -88,13 +89,14 @@ class App(tk.Tk):
         self.expenses_tab = ExpensesTab(self.nb, self)
         self.vendors_tab = VendorsTab(self.nb, self)
         self.accounts_tab = AccountsTab(self.nb, self)
+        self.jobs_tab = JobsTab(self.nb, self)
         self.company_tab = CompanyTab(self.nb, self)
         # The tab registry: (tab, label, the Company feature switch that shows it, or None for always shown).
         self.tab_specs = ((self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
                           (self.yearlog_tab, "Year Log", "use_timecards"), (self.payroll_tab, "Pay & Checks",
                                                                             "use_payroll"),
                           (self.expenses_tab, "Expenses", "use_expenses"), (self.vendors_tab, "Vendors", "use_vendors"),
-                          (self.accounts_tab, "Accounts", "use_expenses"),
+                          (self.accounts_tab, "Accounts", "use_expenses"), (self.jobs_tab, "Repair Orders", "use_jobs"),
                           (self.company_tab, "Company Settings", None))
         for tab, text, _feature in self.tab_specs:
             self.nb.add(tab, text=f"  {text}  ")
@@ -582,6 +584,7 @@ class App(tk.Tk):
         self.expenses_tab.refresh()
         self.vendors_tab.refresh()
         self.accounts_tab.refresh()
+        self.jobs_tab.refresh()
         self.company_tab.refresh()
 
     def refresh_employees(self) -> None:
@@ -611,6 +614,8 @@ class App(tk.Tk):
             self.timecard_tab.update_totals()
         elif current is self.accounts_tab:
             self.accounts_tab.refresh()   # expenses and checks may have changed elsewhere
+        elif current is self.jobs_tab:
+            self.jobs_tab.refresh()       # parts expenses tagged on the Expenses tab change job profit
 
     def commit_pending(self) -> None:
         if self.book is not None:
@@ -704,7 +709,7 @@ class App(tk.Tk):
     @property
     def lockable_tabs(self) -> tuple:
         return (self.timecard_tab, self.employees_tab, self.yearlog_tab, self.payroll_tab, self.expenses_tab,
-                self.vendors_tab, self.accounts_tab, self.company_tab)
+                self.vendors_tab, self.accounts_tab, self.jobs_tab, self.company_tab)
 
     @property
     def pin_tabs(self) -> list:

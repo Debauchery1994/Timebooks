@@ -93,6 +93,12 @@ class Company:
     # The tax ID password's salt and a check value (taxid.py); the password itself is never stored.
     tin_salt: str = ""
     tin_check: str = ""
+    # Repair orders (1.6). Sales tax: the rate (percent) and what it applies to; set with the tax professional.
+    use_jobs: bool = False
+    lock_jobs: bool = False
+    sales_tax_rate: float = 0.0
+    tax_parts: bool = True
+    tax_labor: bool = False
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -108,7 +114,9 @@ class Employee:
     last_name: str
     address1: str = ""
     address2: str = ""
-    pay_type: str = "Hourly"  # Hourly | Salary | Owner (no payroll checks; expenses and mileage on their account)
+    # Hourly | Salary | Owner (no payroll checks; expenses and mileage on their account) | Flat rate (1.6: paid only
+    # for work done: book hours on repair orders x pay_rate; clock hours are tracked but not paid)
+    pay_type: str = "Hourly"
     pay_rate: Decimal = Decimal("0")  # stored in workbook only; never shown in the GUI
     active: bool = True
     notes: str = ""
@@ -120,6 +128,8 @@ class Employee:
     w9_date: date | None = None
     advance_per_check: Decimal = Decimal("0")   # taken off each paycheck until cash advances are paid back (1.5)
     hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
+    # Flat rate only: the negotiated hourly rate PTO is paid at (0 = PTO unpaid). Never shown, like pay_rate.
+    pto_rate: Decimal = Decimal("0")
     # W-9 details and contact (1.6). The tax ID itself is only ever stored encrypted (taxid.py): tin_enc, plus its
     # last 4 digits to tell people apart. Never shown in full without the tax ID password, never exported.
     legal_name: str = ""          # on the W-9, when it differs from the name above
@@ -216,6 +226,27 @@ class Advance:
 
 
 @dataclass
+class RepairOrder:
+    """One job for a customer (1.6), which is also the sale (customers pay at pickup) and where flat-rate
+    mechanics' book hours come from. `lines` = [(employee_id, book hours)]."""
+    ro_id: str
+    ro_date: date
+    ro_number: str = ""          # the shop's repair order / invoice number
+    customer: str = ""
+    vehicle: str = ""
+    labor: Decimal = Decimal("0")
+    parts: Decimal = Decimal("0")
+    sales_tax: Decimal = Decimal("0")
+    paid_by: str = "Card"        # Cash | Card | Check | Other
+    memo: str = ""
+    lines: list = field(default_factory=list)
+
+    @property
+    def total(self) -> Decimal:
+        return self.labor + self.parts + self.sales_tax
+
+
+@dataclass
 class Expense:
     """Money the business spent (cash basis: recorded when paid). See DESIGN.md "Expenses"."""
     expense_id: str
@@ -236,6 +267,7 @@ class Expense:
     account_id: str = ""               # which bank account / card paid it (Accounts), "" = not said
     # Split across categories (1.5): [(category, amount)] adding up to `amount`; `category` is then "Split".
     splits: list = field(default_factory=list)
+    ro_id: str = ""                    # a part / sublet bought for this repair order (job cost, 1.6)
 
 
 @dataclass

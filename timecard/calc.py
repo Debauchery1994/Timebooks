@@ -291,6 +291,11 @@ def salary_per_period(annual: Decimal, company: Company) -> Decimal:
     return money(_dec(annual) / PERIODS_PER_YEAR.get(company.pay_period.strip().lower(), 52))
 
 
+def is_flat_rate(employee: Employee) -> bool:
+    """Paid for work done: book hours on repair orders x the flat rate (1.6)."""
+    return (employee.pay_type or "").strip().lower() == "flat rate"
+
+
 def is_owner(employee: Employee) -> bool:
     """An owner (sole proprietor) takes draws, not pay: no payroll checks and no 1099."""
     return (employee.pay_type or "").strip().lower() == "owner"
@@ -311,12 +316,18 @@ def salary_check_amount(employee: Employee, company: Company) -> Decimal:
 def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *,
                     check_number: int, check_date: date, period_start: date, period_end: date,
                     other_deductions: Decimal = Decimal("0"), memo: str = "",
-                    advance_repaid: Decimal = Decimal("0")) -> PayrollRecord:
+                    advance_repaid: Decimal = Decimal("0"), book_hours: Decimal = Decimal("0"),
+                    pto_hours: Decimal = Decimal("0")) -> PayrollRecord:
     """Gross, flat-percent withholding estimate and net for one employee/period. Hourly people are also paid for
     paid time off hours at their regular rate; salaried pay is the salary whatever the hours. A cash advance paid
-    back (`advance_repaid`) comes off the net, not the gross."""
+    back (`advance_repaid`) comes off the net, not the gross. A flat-rate worker is paid `book_hours` x the flat rate,
+    plus `pto_hours` x their negotiated PTO rate; clock hours, overtime, holiday and sick days don't pay them."""
     rate = _dec(employee.pay_rate)
-    if employee.pay_type.strip().lower() == "salary":
+    flat = is_flat_rate(employee)
+    if flat:
+        regular_pay, overtime_pay = money(_dec(book_hours) * rate), money(0)
+        leave_pay = money(_dec(pto_hours) * _dec(employee.pto_rate))
+    elif employee.pay_type.strip().lower() == "salary":
         regular_pay, overtime_pay, leave_pay = salary_check_amount(employee, company), money(0), money(0)
     else:
         regular_pay = money(hours.regular * rate)
@@ -341,8 +352,8 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
         period_end=period_end,
         employee_id=employee.employee_id,
         employee_name=employee.full_name,
-        regular_hours=_hours2(hours.regular),
-        overtime_hours=_hours2(hours.overtime),
+        regular_hours=_hours2(_dec(book_hours) if flat else hours.regular),
+        overtime_hours=_hours2(ZERO if flat else hours.overtime),
         regular_pay=regular_pay,
         overtime_pay=overtime_pay,
         gross_pay=gross,
@@ -353,7 +364,7 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
         other_deductions=other,
         net_pay=net,
         memo=memo,
-        leave_hours=_hours2(hours.paid_leave),
+        leave_hours=_hours2(_dec(pto_hours) if flat else hours.paid_leave),
         leave_pay=leave_pay,
         advance_repaid=advance,
     )

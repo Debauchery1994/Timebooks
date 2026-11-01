@@ -84,6 +84,14 @@ class ExpenseDialog(ModalDialog):
                                                                     state="readonly", width=24))
         self.w["account_paid"].current(next((i for i, (aid, _n) in enumerate(self.accounts)
                                              if aid == e.account_id), 0))
+        # a part or sublet bought for a repair order (job cost, 1.6): only when repair orders are turned on
+        recent = sorted((ro for ro in self.book.repair_orders), key=lambda ro: (ro.ro_date, ro.ro_id), reverse=True)
+        self.ros = [("", "(none)")] + [(ro.ro_id, f"{ro.ro_number or ro.ro_id}  {ro.customer}  {ro.ro_date:%m/%d}")
+                                       for ro in recent[:200]]
+        self.w["ro"] = ttk.Combobox(f, values=[n for _i, n in self.ros], state="readonly", width=34)
+        self.w["ro"].current(next((i for i, (rid, _n) in enumerate(self.ros) if rid == e.ro_id), 0))
+        if self.book.company.use_jobs:
+            row(12, "Repair order", self.w["ro"])
         self.w["repeats"] = ttk.Combobox(f, values=["No"] + list(expenses.REPEATS), state="readonly", width=12)
         linked = next((r for r in self.book.recurring if r.recurring_id == e.recurring_id), None)
         self.w["repeats"].set(linked.every if linked else "No")
@@ -100,6 +108,12 @@ class ExpenseDialog(ModalDialog):
                   "the workbook.", style="Muted.TLabel", wraplength=380).grid(row=13, column=0, columnspan=2,
                                                                              sticky="w", pady=(6, 0))
         return self.w["vendor"] if not e.vendor else self.w["amount"]
+
+    def ro_id(self) -> str:
+        """The repair order picked (kept as it was when repair orders are turned off)."""
+        if not self.book.company.use_jobs:
+            return self.e.ro_id
+        return self.ros[max(self.w["ro"].current(), 0)][0]
 
     def _show_split(self) -> None:
         cb = self.w["category"]
@@ -206,7 +220,7 @@ class ExpenseDialog(ModalDialog):
             vendor_id=self.e.vendor_id, created=self.e.created or datetime.now().isoformat(timespec="seconds"),
             recurring_id=self.e.recurring_id,
             person_id=self.people[max(w["account"].current(), 0)][0] or "",
-            account_id=paid_from, splits=list(self.splits))
+            account_id=paid_from, splits=list(self.splits), ro_id=self.ro_id())
         was_counted = self.e.status != "Draft" and (self.e.vendor or self.e.amount)
         money_fields = lambda x: (x.expense_date, x.vendor, x.category, x.amount, x.tax, x.splits,  # noqa: E731
                                   x.payment_method, x.check_number, x.account_id, x.status)

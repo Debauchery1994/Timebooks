@@ -202,7 +202,7 @@ def render_statements_pdf(book: "TimecardBook", statements: list[AnnualStatement
         story += [PageBreak(), *header(f"Annual Statement — {year}")]
         addr = "<br/>".join(x for x in (f"<b>{_name(emp)}</b>", emp.address1, emp.address2) if x)
         info = Table([[Paragraph(addr, small), Paragraph(
-            f"Payee ID: {emp.employee_id}<br/>Pay type: {'Salaried' if emp.pay_type.lower() == 'salary' else 'Hourly'}"
+            f"Payee ID: {emp.employee_id}<br/>Pay type: {'Salaried' if emp.pay_type.lower() == 'salary' else 'Flat rate' if emp.pay_type.lower() == 'flat rate' else 'Hourly'}"
             f"<br/>Status: {'Active' if emp.active else 'No longer with company'}", small)]],
             colWidths=[3.6 * inch, 3.6 * inch])
         info.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))

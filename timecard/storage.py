@@ -22,8 +22,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 from . import __version__, branding, calc, copies, history
 from . import expenses as expenses_mod
 from .models import (
-    Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, TimeEntry,
-    Trip, Vendor, VendorPayment,
+    Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, RepairOrder,
+    TimeEntry, Trip, Vendor, VendorPayment,
 )
 
 LOGO_CHUNK = 30_000  # base64 characters per cell on the hidden Branding sheet
@@ -38,7 +38,7 @@ FMT_HOURS = "0.00"
 EMPLOYEE_HEADERS = ["EmployeeID", "FirstName", "LastName", "Address1", "Address2",
                     "PayType", "PayRate", "Active", "Notes", "SalaryBasis", "ClockPin", "W9OnFile", "W9Date",
                     "AdvancePerCheck", "HireDate", "LegalName", "BusinessName", "TaxClass", "TinType", "TinLast4",
-                    "TinEncrypted", "Phone", "Email", "EmergencyContact", "EmergencyPhone"]
+                    "TinEncrypted", "Phone", "Email", "EmergencyContact", "EmergencyPhone", "PtoRate"]
 TIMELOG_HEADERS = ["Date", "EmployeeID", "Employee", "In1", "Out1", "In2", "Out2",
                    "LunchDeductMin", "Hours", "Notes", "SalaryHours", "HoursType", "In3", "Out3"]
 PAYROLL_HEADERS = ["CheckNumber", "CheckDate", "PeriodStart", "PeriodEnd", "EmployeeID", "Employee",
@@ -54,7 +54,8 @@ PAYROLL_MONEY = {"regular_pay", "overtime_pay", "gross_pay", "federal_tax", "sta
                  "social_security", "medicare", "other_deductions", "net_pay", "leave_pay", "advance_repaid"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 EXPENSE_HEADERS = ["ExpenseID", "Date", "Vendor", "VendorID", "Category", "Amount", "Tax", "PaymentMethod",
-                   "CheckNumber", "Memo", "ReceiptFile", "Status", "Created", "RecurringID", "PersonID", "AccountID"]
+                   "CheckNumber", "Memo", "ReceiptFile", "Status", "Created", "RecurringID", "PersonID", "AccountID",
+                   "RepairOrderID"]
 VENDOR_HEADERS = ["VendorID", "Name", "Address1", "Address2", "Phone", "Email", "DefaultCategory", "Is1099",
                   "W9OnFile", "Notes", "Active"]
 ACCOUNT_HEADERS = ["AccountID", "Name", "Type", "Last4", "OpeningBalance", "Active"]
@@ -62,6 +63,9 @@ VENDOR_PAYMENT_HEADERS = ["CheckNumber", "CheckDate", "VendorID", "Payee", "Amou
                           "AccountID", "Voided"]
 MILEAGE_HEADERS = ["TripID", "Date", "PersonID", "Person", "Purpose", "From", "To", "Miles", "Rate", "Amount", "Notes"]
 SPLIT_HEADERS = ["ExpenseID", "Category", "Amount"]
+RO_HEADERS = ["RepairOrderID", "Date", "RONumber", "Customer", "Vehicle", "Labor", "Parts", "SalesTax", "Total",
+              "PaidBy", "Memo"]
+RO_LINE_HEADERS = ["RepairOrderID", "EmployeeID", "Employee", "BookHours"]
 ENTRY_HEADERS = ["EntryID", "Date", "AccountID", "Kind", "Amount", "Memo", "ToAccountID", "PersonID", "Carried"]
 RECONCILE_HEADERS = ["AccountID", "StatementDate", "StatementBalance", "Finished"]
 CLEARED_HEADERS = ["Key", "StatementDate"]
@@ -82,7 +86,8 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #   7 = 1.4: Vendors, Accounts and VendorPayments sheets; Expenses AccountID
 #   8 = 1.5: Advances, ExpenseSplits, AccountEntries, Reconciliations, Cleared and History sheets; Employees
 #       AdvancePerCheck; Payroll AdvanceRepaid; check_background_fade and the save stamp (workbook_id, save_ids, ...)
-#   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact; pto_* and tin_* settings
+#   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact, PtoRate, the Flat rate pay type;
+#       RepairOrders and RepairOrderLines sheets; Expenses RepairOrderID; pto_*, tin_*, sales tax and jobs settings
 SCHEMA_VERSION = 9
 META_KEYS = ("schema_version", "app_version")
 
@@ -247,6 +252,7 @@ class TimecardBook:
         self.accounts: dict[str, Account] = {}
         self.vendor_payments: list[VendorPayment] = []
         self.advances: list[Advance] = []
+        self.repair_orders: list[RepairOrder] = []
         self.account_entries: list[AccountEntry] = []
         self.reconciliations: list[Reconciliation] = []
         self.cleared: dict[str, date] = {}   # register line key -> statement date it was reconciled with
@@ -371,6 +377,21 @@ class TimecardBook:
                     vp = cls._read_vendor_payment(r)
                     if vp:
                         book.vendor_payments.append(vp)
+            if (ws := sheet("repairorders")) is not None:
+                for r in _rows(ws):
+                    ro_id, d = _text(r.get("repairorderid")), _to_date(r.get("date"))
+                    if ro_id and d is not None:
+                        book.repair_orders.append(RepairOrder(
+                            ro_id, d, _text(r.get("ronumber")), _text(r.get("customer")), _text(r.get("vehicle")),
+                            calc.money(_to_decimal(r.get("labor"))), calc.money(_to_decimal(r.get("parts"))),
+                            calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
+                            _text(r.get("memo"))))
+            if (ws := sheet("repairorderlines")) is not None:
+                ros = {ro.ro_id: ro for ro in book.repair_orders}
+                for r in _rows(ws):
+                    ro = ros.get(_text(r.get("repairorderid")))
+                    if ro is not None and _text(r.get("employeeid")):
+                        ro.lines.append((_text(r.get("employeeid")), calc.money(_to_decimal(r.get("bookhours")))))
             if (ws := sheet("expensesplits")) is not None:
                 by_id = {e.expense_id: e for e in book.expenses}
                 for r in _rows(ws):
@@ -470,7 +491,7 @@ class TimecardBook:
             address1=_text(r.get("address1")),
             address2=_text(r.get("address2")),
             pay_type="Salary" if pay_type.lower().startswith("sal") else "Owner" if pay_type.lower() == "owner"
-            else "Hourly",
+            else "Flat rate" if pay_type.lower().replace(" ", "").replace("-", "") == "flatrate" else "Hourly",
             pay_rate=calc.money(_to_decimal(r.get("payrate"))),
             active=_to_bool(r.get("active"), default=True),
             notes=_text(r.get("notes")),
@@ -485,6 +506,7 @@ class TimecardBook:
             tin_last4="".join(ch for ch in _text(r.get("tinlast4")) if ch.isdigit())[-4:],
             tin_enc=_text(r.get("tinencrypted")), phone=_text(r.get("phone")), email=_text(r.get("email")),
             emergency_contact=_text(r.get("emergencycontact")), emergency_phone=_text(r.get("emergencyphone")),
+            pto_rate=max(calc.money(_to_decimal(r.get("ptorate"))), Decimal("0")),
         )
 
     @staticmethod
@@ -522,7 +544,7 @@ class TimecardBook:
             check_number=check or None, memo=_text(r.get("memo")), receipt_file=_text(r.get("receiptfile")),
             status=status if status in expenses_mod.STATUSES else "Approved", created=_text(r.get("created")),
             recurring_id=_text(r.get("recurringid")), person_id=_text(r.get("personid")),
-            account_id=_text(r.get("accountid")))
+            account_id=_text(r.get("accountid")), ro_id=_text(r.get("repairorderid")))
 
     @staticmethod
     def _read_vendor(r: dict[str, Any]) -> Vendor | None:
@@ -735,6 +757,7 @@ class TimecardBook:
         self._write_account_entries(wb.create_sheet("AccountEntries"))
         self._write_reconciliations(wb.create_sheet("Reconciliations"))   # and the Cleared sheet after it
         self._write_history(wb.create_sheet("History"))
+        self._write_repair_orders(wb.create_sheet("RepairOrders"))   # and the RepairOrderLines sheet after it
         if self.logo_png or self.check_background:
             self._write_branding(wb.create_sheet("Branding"))
         return wb
@@ -752,7 +775,7 @@ class TimecardBook:
 
     def _write_employees(self, ws: Worksheet) -> None:
         _write_header(ws, EMPLOYEE_HEADERS, [12, 14, 16, 28, 28, 10, 12, 8, 30, 12, 14, 10, 12, 14, 12,
-                                             22, 22, 18, 8, 8, 16, 14, 24, 22, 14])
+                                             22, 22, 18, 8, 8, 16, 14, 24, 22, 14, 10])
         for emp in sorted(self.employees.values(), key=lambda e: e.employee_id):
             ws.append([emp.employee_id, emp.first_name, emp.last_name, emp.address1, emp.address2,
                        emp.pay_type, float(calc.money(emp.pay_rate)),
@@ -762,7 +785,7 @@ class TimecardBook:
                        emp.clock_pin, "Yes" if emp.w9_on_file else "No", emp.w9_date,
                        float(emp.advance_per_check), emp.hire_date, emp.legal_name, emp.business_name,
                        emp.tax_class, emp.tin_type, emp.tin_last4, emp.tin_enc, emp.phone, emp.email,
-                       emp.emergency_contact, emp.emergency_phone])
+                       emp.emergency_contact, emp.emergency_phone, float(calc.money(emp.pto_rate))])
             ws.cell(ws.max_row, EMPLOYEE_HEADERS.index("TinLast4") + 1).number_format = "@"   # text: "0123"
             if emp.w9_date:
                 ws.cell(ws.max_row, 13).number_format = FMT_DATE
@@ -806,7 +829,7 @@ class TimecardBook:
         for e in sorted(self.expenses, key=lambda e: (e.expense_date, e.expense_id)):
             ws.append([e.expense_id, e.expense_date, e.vendor, e.vendor_id, e.category, float(e.amount), float(e.tax),
                        e.payment_method, e.check_number, e.memo, e.receipt_file, e.status, e.created,
-                       e.recurring_id, e.person_id, e.account_id])
+                       e.recurring_id, e.person_id, e.account_id, e.ro_id])
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 6: FMT_MONEY, 7: FMT_MONEY})
 
     def _write_vendors(self, ws: Worksheet) -> None:
@@ -828,6 +851,19 @@ class TimecardBook:
             ws.append([p.check_number, p.check_date, p.vendor_id, p.payee, float(p.amount), p.memo, p.expense_ids,
                        p.account_id, "Yes" if p.voided else "No"])
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 5: FMT_MONEY})
+
+    def _write_repair_orders(self, ws: Worksheet) -> None:
+        _write_header(ws, RO_HEADERS, [12, 12, 10, 24, 24, 12, 12, 11, 12, 9, 30])
+        lines = ws.parent.create_sheet("RepairOrderLines")
+        _write_header(lines, RO_LINE_HEADERS, [12, 11, 22, 10])
+        for ro in sorted(self.repair_orders, key=lambda ro: (ro.ro_date, ro.ro_id)):
+            ws.append([ro.ro_id, ro.ro_date, ro.ro_number, ro.customer, ro.vehicle, float(ro.labor), float(ro.parts),
+                       float(ro.sales_tax), float(ro.total), ro.paid_by, ro.memo])
+            _fmt_row(ws, ws.max_row, {2: FMT_DATE, 6: FMT_MONEY, 7: FMT_MONEY, 8: FMT_MONEY, 9: FMT_MONEY})
+            for eid, hrs in ro.lines:
+                emp = self.employees.get(eid)
+                lines.append([ro.ro_id, eid, emp.display_name if emp else "", float(hrs)])
+                _fmt_row(lines, lines.max_row, {4: FMT_HOURS})
 
     def _write_expense_splits(self, ws: Worksheet) -> None:
         _write_header(ws, SPLIT_HEADERS, [10, 24, 12])
