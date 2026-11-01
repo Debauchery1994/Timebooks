@@ -90,6 +90,9 @@ class Company:
     # PTO balances (1.6): hours given each Jan 1 once past the waiting period; 0 = PTO isn't tracked.
     pto_allowance_hours: float = 0.0
     pto_waiting_months: int = 12
+    # The tax ID password's salt and a check value (taxid.py); the password itself is never stored.
+    tin_salt: str = ""
+    tin_check: str = ""
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -117,6 +120,18 @@ class Employee:
     w9_date: date | None = None
     advance_per_check: Decimal = Decimal("0")   # taken off each paycheck until cash advances are paid back (1.5)
     hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
+    # W-9 details and contact (1.6). The tax ID itself is only ever stored encrypted (taxid.py): tin_enc, plus its
+    # last 4 digits to tell people apart. Never shown in full without the tax ID password, never exported.
+    legal_name: str = ""          # on the W-9, when it differs from the name above
+    business_name: str = ""       # business / "doing business as" name on the W-9
+    tax_class: str = ""           # federal tax classification on the W-9 (taxid.TAX_CLASSES)
+    tin_type: str = ""            # SSN | EIN
+    tin_last4: str = ""
+    tin_enc: str = ""
+    phone: str = ""
+    email: str = ""
+    emergency_contact: str = ""
+    emergency_phone: str = ""
 
     @property
     def display_name(self) -> str:

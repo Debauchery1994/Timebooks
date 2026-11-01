@@ -5,11 +5,11 @@ import dataclasses
 import tkinter as tk
 from datetime import date
 from decimal import Decimal
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
 from ..models import Employee
-from .. import advances, calc, money, pto, statements, timeclock
+from .. import advances, calc, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
 from .common import (
     F, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_type_label, salary_amount_text,
@@ -116,6 +116,179 @@ class ClockPinDialog(ModalDialog):
             messagebox.showwarning("Clock PIN", err, parent=self)
             return False
         self.result = timeclock.hash_clock_pin(pin)
+        return True
+
+
+class TaxPasswordDialog(ModalDialog):
+    """Choose the tax ID password (typed twice). result = the password."""
+
+    def __init__(self, master, title: str = "Tax ID Password"):
+        super().__init__(master, title)
+
+    def body(self, f):
+        ttk.Label(f, text="SSNs and EINs are kept encrypted with this password, so a copied workbook, USB copy or "
+                  "backup doesn't give them away. It isn't saved anywhere: you'll type it when you need to see or "
+                  "change a number. Write it down; if it's lost, the numbers are re-entered from the paper W-9s.",
+                  style="Muted.TLabel", wraplength=420, justify="left").grid(row=0, column=0, columnspan=2,
+                                                                              sticky="w", pady=(0, 8))
+        self.e1, self.e2 = ttk.Entry(f, show="•", width=28), ttk.Entry(f, show="•", width=28)
+        for r, (label, e) in enumerate((("Tax ID password", self.e1), ("Type it again", self.e2)), start=1):
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
+            e.grid(row=r, column=1, sticky="w", pady=3)
+        return self.e1
+
+    def apply(self) -> bool:
+        a, b = self.e1.get(), self.e2.get()
+        if len(a) < taxid.MIN_PASSWORD:
+            messagebox.showwarning(self.title(), f"Use at least {taxid.MIN_PASSWORD} characters.", parent=self)
+            return False
+        if a != b:
+            messagebox.showwarning(self.title(), "The two entries don't match.", parent=self)
+            return False
+        self.result = a
+        return True
+
+
+class DetailsDialog(ModalDialog):
+    """A contractor's W-9 details and contact information. The SSN / EIN shows masked; seeing or changing it needs
+    the tax ID password (set here the first time). result = dict of the fields, with "tin" None (unchanged), ""
+    (removed) or the formatted number, and "key" (the unlocked key, kept for this session)."""
+
+    def __init__(self, master, book: TimecardBook, emp: Employee, app: "App"):
+        self.book, self.emp, self.app = book, emp, app
+        self.key = getattr(app, "tin_key", None)
+        self.tin_open = False
+        super().__init__(master, f"Tax & Contact Details: {emp.full_name}")
+
+    def body(self, f):
+        e = self.emp
+        self.w: dict = {}
+        r = 0
+
+        def row(label, widget):
+            nonlocal r
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=2, padx=(0, 10))
+            widget.grid(row=r, column=1, sticky="w", pady=2)
+            r += 1
+            return widget
+
+        ttk.Label(f, text="W-9 (keep the signed form on paper)", style="Bold.TLabel").grid(row=r, column=0,
+                                                                                         columnspan=2, sticky="w")
+        r += 1
+        for key, label, val in (("legal_name", "Legal name (if different)", e.legal_name),
+                                ("business_name", "Business name / DBA", e.business_name)):
+            self.w[key] = row(label, ttk.Entry(f, width=36))
+            self.w[key].insert(0, val)
+        self.w["tax_class"] = row("Tax classification", ttk.Combobox(f, values=list(taxid.TAX_CLASSES),
+                                                                     state="readonly", width=33))
+        self.w["tax_class"].set(e.tax_class)
+        tf = ttk.Frame(f)
+        self.v_type = tk.StringVar(value=e.tin_type or "SSN")
+        for t in taxid.TIN_TYPES:
+            ttk.Radiobutton(tf, text=t, value=t, variable=self.v_type).pack(side="left", padx=(0, 8))
+        self.e_tin = ttk.Entry(tf, width=14)
+        self.e_tin.pack(side="left", padx=(8, 6))
+        self.e_tin.insert(0, taxid.masked(e) or "(none)")
+        self.e_tin.configure(state="disabled")
+        self.btn_tin = ttk.Button(tf, text="Show / Change…", command=self._open_tin)
+        self.btn_tin.pack(side="left")
+        row("Taxpayer ID", tf)
+        ttk.Label(f, text="Contact", style="Bold.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
+                                                              pady=(10, 0))
+        r += 1
+        for key, label, val in (("phone", "Phone", e.phone), ("email", "Email", e.email),
+                                ("emergency_contact", "Emergency contact", e.emergency_contact),
+                                ("emergency_phone", "Emergency phone", e.emergency_phone)):
+            self.w[key] = row(label, ttk.Entry(f, width=36))
+            self.w[key].insert(0, val)
+        ttk.Button(f, text="Change tax ID password…", command=self._change_password).grid(
+            row=r, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(f, text="Forgot it?", command=self._forgot).grid(row=r, column=1, sticky="e", pady=(10, 0))
+        return self.w["legal_name"]
+
+    def _unlock(self) -> bool:
+        """Have the key: unlocked already, or set the password the first time, or ask for it."""
+        if self.key is not None:
+            return True
+        company = self.book.company
+        if not taxid.has_password(company):
+            pw = TaxPasswordDialog(self, "Set a Tax ID Password").show()
+            if not pw:
+                return False
+            self.key = taxid.set_password(company, list(self.book.employees.values()), pw)
+            self.app.mark_dirty()
+            return True
+        pw = simpledialog.askstring("Tax ID", "Tax ID password:", show="•", parent=self)
+        if not pw:
+            return False
+        try:
+            self.key = taxid.unlock(company, pw)
+        except taxid.TaxIdPasswordError as exc:
+            messagebox.showwarning("Tax ID", str(exc), parent=self)
+            return False
+        return True
+
+    def _open_tin(self) -> None:
+        if self.tin_open or not self._unlock():
+            return
+        try:
+            full = taxid.decrypt(self.key, self.emp.tin_enc) if self.emp.tin_enc else ""
+        except taxid.TaxIdPasswordError as exc:
+            messagebox.showwarning("Tax ID", str(exc), parent=self)
+            full = ""
+        self.e_tin.configure(state="normal")
+        self.e_tin.delete(0, "end")
+        self.e_tin.insert(0, full)
+        self.tin_open = True
+        self.btn_tin.configure(state="disabled")
+        self.e_tin.focus_set()
+
+    def _change_password(self) -> None:
+        if not taxid.has_password(self.book.company):
+            self._unlock()
+            return
+        if not self._unlock():
+            return
+        pw = TaxPasswordDialog(self, "New Tax ID Password").show()
+        if pw:
+            self.key = taxid.set_password(self.book.company, list(self.book.employees.values()), pw,
+                                          old_key=self.key)
+            self.app.mark_dirty()
+            messagebox.showinfo("Tax ID", "The tax ID password is changed.", parent=self)
+
+    def _forgot(self) -> None:
+        if not taxid.has_password(self.book.company):
+            messagebox.showinfo("Tax ID", "No tax ID password is set yet.", parent=self)
+            return
+        if not messagebox.askyesno("Tax ID", "Without the password the stored SSNs and EINs can't be read by "
+                                   "anyone. Clear them all and set a new password? You'll re-enter each number "
+                                   "from the paper W-9s.", parent=self):
+            return
+        pw = TaxPasswordDialog(self, "New Tax ID Password").show()
+        if pw:
+            self.key = taxid.set_password(self.book.company, list(self.book.employees.values()), pw, reset=True)
+            for e in self.book.employees.values():
+                e.tin_last4 = "" if not e.tin_enc else e.tin_last4
+            self.app.mark_dirty()
+            self.e_tin.configure(state="normal")
+            self.e_tin.delete(0, "end")
+            self.e_tin.configure(state="disabled" if not self.tin_open else "normal")
+
+    def apply(self) -> bool:
+        tin = None
+        if self.tin_open:
+            text = self.e_tin.get().strip()
+            if text:
+                try:
+                    tin = taxid.clean(text, self.v_type.get())
+                except ValueError as exc:
+                    messagebox.showwarning("Tax ID", str(exc), parent=self)
+                    return False
+            else:
+                tin = ""
+        self.result = {k: w.get().strip() for k, w in self.w.items()}
+        keeps = tin or (tin is None and self.emp.tin_enc)
+        self.result.update(tin_type=self.v_type.get() if keeps else "", tin=tin, key=self.key)
         return True
 
 
@@ -359,6 +532,9 @@ class EmployeesTab(PinLockable, ttk.Frame):
         r += 1
         ttk.Button(form, text="Cash Advances…", command=self.cash_advances).grid(row=r, column=0, columnspan=2,
                                                                                   sticky="ew", pady=(8, 0))
+        r += 1
+        ttk.Button(form, text="Tax & Contact Details…", command=self.details).grid(
+            row=r, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.clear_form()
 
     def open_backup(self) -> None:
@@ -397,7 +573,8 @@ class EmployeesTab(PinLockable, ttk.Frame):
 
     # ----- PIN lock
     def on_pin_lock(self) -> None:
-        """Clear all employee details as well as hiding them."""
+        """Clear all employee details as well as hiding them, and forget the unlocked tax ID password."""
+        self.app.tin_key = None
         self.clear_form()
         self.tree.delete(*self.tree.get_children())
         self.v_count.set("")
@@ -460,7 +637,8 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.notes.insert("1.0", e.notes)
         self.v_rate.set("Rate on file: " + ("Yes" if self.book.has_pay_rate(e.employee_id) else "No")
                         + "   Clock PIN: " + ("set" if e.clock_pin else "none") + self._advances_line(e)
-                        + (f"\n{pto.describe(self.book, e)}" if pto.describe(self.book, e) else ""))
+                        + (f"\n{pto.describe(self.book, e)}" if pto.describe(self.book, e) else "")
+                        + (f"\nW-9 tax ID {taxid.masked(e)}" if e.tin_last4 else ""))
         self.v_w9.set(e.w9_on_file)
         self.v_w9_date.set(e.w9_date.isoformat() if e.w9_date else "")
         self.v_hired.set(e.hire_date.isoformat() if e.hire_date else "")
@@ -622,6 +800,25 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.app.mark_dirty()
         self.app.refresh_employees()
         self.app.status(f"Clock PIN {'set' if result else 'removed'} for {emp.full_name}.{self.app.save_hint()}")
+
+    def details(self) -> None:
+        if self.selected is None:
+            messagebox.showinfo("Tax & Contact Details", "Select an employee first.", parent=self)
+            return
+        emp = self.book.employees[self.selected]
+        r = DetailsDialog(self, self.book, emp, self.app).show()
+        if r is None:
+            return
+        self.app.tin_key = r.pop("key")
+        tin = r.pop("tin")
+        if tin is not None:
+            r["tin_enc"] = taxid.encrypt(self.app.tin_key, tin) if tin else ""
+            r["tin_last4"] = tin[-4:] if tin else ""
+        emp = self.book.employees[self.selected]   # the password may have been set or changed in the window
+        self.book.upsert_employee(dataclasses.replace(emp, **r))
+        self.app.mark_dirty()
+        self.app.refresh_employees()
+        self.app.status(f"Saved the details for {emp.full_name}.{self.app.save_hint()}")
 
     def cash_advances(self) -> None:
         if self.selected is None:

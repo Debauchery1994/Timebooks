@@ -51,6 +51,7 @@ class App(tk.Tk):
         setup_logging()
         self.settings = Settings()
         self.book: TimecardBook | None = None
+        self.tin_key = None   # the unlocked tax ID key (taxid.py), in memory only while the Employees tab is open
         self.title(APP_NAME)
         self.minsize(980, 640)
         self._set_icon()
