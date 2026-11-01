@@ -240,6 +240,9 @@ class RepairOrder:
     paid_by: str = "Card"        # Cash | Card | Check | Other
     memo: str = ""
     lines: list = field(default_factory=list)
+    tax_rate: Decimal = Decimal("0")   # % for this sale (0 = no tax); new ones start at the Company Settings rate
+    tax_parts: bool = True             # what this sale's tax is charged on
+    tax_labor: bool = False
 
     @property
     def total(self) -> Decimal:

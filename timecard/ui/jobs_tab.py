@@ -26,7 +26,6 @@ class RepairOrderDialog(ModalDialog):
 
     def __init__(self, master, book, ro: RepairOrder):
         self.book, self.ro = book, ro
-        self.tax_typed = bool(ro.sales_tax)
         super().__init__(master, "Repair Order")
 
     def body(self, f):
@@ -49,18 +48,26 @@ class RepairOrderDialog(ModalDialog):
         self.w["customer"].set(ro.customer)
         self.w["vehicle"] = row("Vehicle", ttk.Entry(f, width=36))
         self.w["vehicle"].insert(0, ro.vehicle)
-        for key, label, val in (("labor", "Labor", ro.labor), ("parts", "Parts", ro.parts),
-                                ("tax", "Sales tax", ro.sales_tax)):
+        for key, label, val in (("labor", "Labor", ro.labor), ("parts", "Parts", ro.parts)):
             self.w[key] = row(label, ttk.Entry(f, width=14))
             self.w[key].insert(0, f"{val:.2f}" if val else "")
-        for key in ("labor", "parts"):
-            self.w[key].bind("<KeyRelease>", lambda e: self._auto_tax())
-        self.w["tax"].bind("<KeyRelease>", lambda e: setattr(self, "tax_typed", True))
-        c = self.book.company
-        what = " and ".join(x for x, on in (("parts", c.tax_parts), ("labor", c.tax_labor)) if on) or "nothing"
-        ttk.Label(f, text=f"Filled in at {c.sales_tax_rate:g}% on {what} (Company Settings); change it if needed.",
-                  style="Muted.TLabel").grid(row=r, column=1, columnspan=3, sticky="w")
+        tax = ttk.Frame(f)
+        self.w["rate"] = ttk.Entry(tax, width=7)
+        self.w["rate"].insert(0, f"{ro.tax_rate:g}" if ro.tax_rate else "")
+        self.w["rate"].pack(side="left")
+        ttk.Label(tax, text="%  on").pack(side="left", padx=(2, 6))
+        self.tax_parts, self.tax_labor = tk.BooleanVar(value=ro.tax_parts), tk.BooleanVar(value=ro.tax_labor)
+        for text, var in (("Parts", self.tax_parts), ("Labor", self.tax_labor)):
+            ttk.Checkbutton(tax, text=text, variable=var, command=self._show_tax).pack(side="left", padx=(0, 6))
+        self.v_tax = tk.StringVar()
+        ttk.Label(tax, textvariable=self.v_tax, style="Bold.TLabel").pack(side="left", padx=(6, 0))
+        row("Sales tax", tax)
+        ttk.Label(f, text="Leave the % blank if this sale isn't taxed. New sales start with the Company Settings "
+                  "rate.", style="Muted.TLabel").grid(row=r, column=1, columnspan=3, sticky="w")
         r += 1
+        for key in ("labor", "parts", "rate"):
+            self.w[key].bind("<KeyRelease>", lambda e: self._show_tax())
+        self._show_tax()
         self.w["paid"] = row("Paid by", ttk.Combobox(f, values=list(repairs.PAID_BY), state="readonly", width=12))
         self.w["paid"].set(ro.paid_by if ro.paid_by in repairs.PAID_BY else "Card")
         self.w["memo"] = row("Note", ttk.Entry(f, width=36))
@@ -94,20 +101,36 @@ class RepairOrderDialog(ModalDialog):
         except ValueError:
             return ZERO
 
-    def _auto_tax(self) -> None:
-        if not self.tax_typed:
-            tax = repairs.sales_tax(self.book.company, self._money("labor"), self._money("parts"))
-            self.w["tax"].delete(0, "end")
-            if tax:
-                self.w["tax"].insert(0, f"{tax:.2f}")
+    def _rate(self) -> Decimal:
+        txt = self.w["rate"].get().strip().rstrip("%").strip()
+        return Decimal(txt) if txt else ZERO
+
+    def _show_tax(self) -> None:
+        try:
+            rate = self._rate()
+        except ArithmeticError:
+            self.v_tax.set("= ?")
+            return
+        self.v_tax.set("= " + fmt_money(repairs.tax_on(rate, self._money("labor"), self._money("parts"),
+                                                        self.tax_parts.get(), self.tax_labor.get())))
 
     def apply(self) -> bool:
         try:
             d = parse_date(self.w["date"].get())
-            labor, parts, tax = (parse_money(self.w[k].get() or "0") for k in ("labor", "parts", "tax"))
+            labor, parts = (parse_money(self.w[k].get() or "0") for k in ("labor", "parts"))
         except ValueError as exc:
             messagebox.showwarning("Repair Order", str(exc), parent=self)
             return False
+        try:
+            rate = self._rate()
+        except ArithmeticError:
+            rate = Decimal("-1")
+        if not rate.is_finite() or not ZERO <= rate <= 20:
+            messagebox.showwarning("Repair Order", "Enter the sales tax as a percent from 0 to 20 (e.g. 7 or 6.25), "
+                                   "or leave it blank.", parent=self)
+            return False
+        on_parts, on_labor = self.tax_parts.get(), self.tax_labor.get()
+        tax = repairs.tax_on(rate, labor, parts, on_parts, on_labor)
         lines = []
         for cb, e in self.lines:
             pid = self.people[cb.current()][0] if cb.current() > 0 else ""
@@ -135,8 +158,8 @@ class RepairOrderDialog(ModalDialog):
             return False
         self.result = RepairOrder(self.ro.ro_id, d, self.w["number"].get().strip(), self.w["customer"].get().strip(),
                                   self.w["vehicle"].get().strip(), calc.money(labor), calc.money(parts),
-                                  calc.money(tax), self.w["paid"].get() or "Card", self.w["memo"].get().strip(),
-                                  lines)
+                                  tax, self.w["paid"].get() or "Card", self.w["memo"].get().strip(),
+                                  lines, rate, on_parts, on_labor)
         return True
 
 
@@ -256,7 +279,9 @@ class JobsTab(PinLockable, ttk.Frame):
     def add(self) -> None:
         if self.book is None or self.locked:
             return
-        ro = RepairOrder(repairs.next_ro_id(self.book.repair_orders), date.today())
+        rate, on_parts, on_labor = repairs.default_tax(self.book.company)
+        ro = RepairOrder(repairs.next_ro_id(self.book.repair_orders), date.today(), tax_rate=rate, tax_parts=on_parts,
+                         tax_labor=on_labor)
         r = RepairOrderDialog(self, self.book, ro).show()
         if r is not None and self._save(None, r):
             self.book.repair_orders.append(r)

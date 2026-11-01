@@ -83,3 +83,18 @@ class FlatRatePayTests(unittest.TestCase):
                                                                            [("E1", D("2.50")), ("E2", D("1.00"))]))
         self.assertEqual(again.expenses[0].ro_id, "J0001")
         self.assertEqual(repairs.customers(again), ["Ann Lee", "Bob Ray", "Cy Ng"])
+
+    def test_each_sale_has_its_own_tax_percent(self) -> None:
+        b = _book()
+        self.assertEqual(repairs.default_tax(b.company), (D("7.0"), True, False))
+        self.assertEqual(repairs.tax_on(D("6.25"), D("300"), D("120"), True, True), D("26.25"))   # 6.25% of 420
+        self.assertEqual(repairs.tax_on(D("6.25"), D("300"), D("120"), False, True), D("18.75"))  # labor only
+        self.assertEqual(repairs.tax_on(D("0"), D("300"), D("120"), True, True), D("0.00"))       # not taxed
+        ro = b.repair_orders[1]
+        ro.tax_rate, ro.tax_parts, ro.tax_labor, ro.sales_tax = D("6.25"), False, True, D("56.25")
+        with tempfile.TemporaryDirectory() as d:
+            b.save(Path(d) / "b.xlsx")
+            again = TimecardBook.load(Path(d) / "b.xlsx").repair_orders
+        self.assertEqual((again[1].tax_rate, again[1].tax_parts, again[1].tax_labor, again[1].sales_tax),
+                         (D("6.25"), False, True, D("56.25")))
+        self.assertEqual((again[0].tax_rate, again[0].tax_parts, again[0].tax_labor), (D("0"), True, False))

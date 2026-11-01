@@ -2,7 +2,8 @@
 flat-rate mechanics' book hours come from.
 
   * book_hours: what a mechanic's flat-rate pay is worked out from (book hours on repair orders dated in the period)
-  * sales_tax: from Company Settings (rate, and whether parts / labor are taxed) - confirm with a tax professional
+  * sales tax: a % filled in on each sale, charged on its parts and/or labor (0 = not taxed); a new sale starts with
+    the Company Settings rate and items - confirm with a tax professional
   * job cost: parts and sublets bought for the job (expenses tagged with the repair order) and, for flat-rate
     mechanics, what their book hours on it paid them
 
@@ -31,10 +32,20 @@ def next_ro_id(items: list[RepairOrder]) -> str:
     return f"J{max(nums, default=0) + 1:04d}"
 
 
+def tax_on(rate: Decimal, labor: Decimal, parts: Decimal, on_parts: bool, on_labor: bool) -> Decimal:
+    """Tax at `rate` % on what this sale is taxed on (parts and/or labor)."""
+    base = (parts if on_parts else ZERO) + (labor if on_labor else ZERO)
+    return calc.money(base * (rate or ZERO) / 100)
+
+
 def sales_tax(company: Company, labor: Decimal, parts: Decimal) -> Decimal:
-    """Tax at the company's rate on what it taxes (parts and/or labor)."""
-    base = (parts if company.tax_parts else ZERO) + (labor if company.tax_labor else ZERO)
-    return calc.money(base * Decimal(str(company.sales_tax_rate or 0)) / 100)
+    """Tax at the Company Settings rate and items (the starting point for a new sale)."""
+    return tax_on(Decimal(str(company.sales_tax_rate or 0)), labor, parts, company.tax_parts, company.tax_labor)
+
+
+def default_tax(company: Company) -> tuple[Decimal, bool, bool]:
+    """(rate, on parts, on labor) a new repair order starts with."""
+    return Decimal(str(company.sales_tax_rate or 0)), company.tax_parts, company.tax_labor
 
 
 def book_hours(book: "TimecardBook", employee_id: str, start: date, end: date) -> Decimal:

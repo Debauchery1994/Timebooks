@@ -64,7 +64,7 @@ VENDOR_PAYMENT_HEADERS = ["CheckNumber", "CheckDate", "VendorID", "Payee", "Amou
 MILEAGE_HEADERS = ["TripID", "Date", "PersonID", "Person", "Purpose", "From", "To", "Miles", "Rate", "Amount", "Notes"]
 SPLIT_HEADERS = ["ExpenseID", "Category", "Amount"]
 RO_HEADERS = ["RepairOrderID", "Date", "RONumber", "Customer", "Vehicle", "Labor", "Parts", "SalesTax", "Total",
-              "PaidBy", "Memo"]
+              "PaidBy", "Memo", "TaxRate", "TaxParts", "TaxLabor"]
 RO_LINE_HEADERS = ["RepairOrderID", "EmployeeID", "Employee", "BookHours"]
 ENTRY_HEADERS = ["EntryID", "Date", "AccountID", "Kind", "Amount", "Memo", "ToAccountID", "PersonID", "Carried"]
 RECONCILE_HEADERS = ["AccountID", "StatementDate", "StatementBalance", "Finished"]
@@ -385,7 +385,8 @@ class TimecardBook:
                             ro_id, d, _text(r.get("ronumber")), _text(r.get("customer")), _text(r.get("vehicle")),
                             calc.money(_to_decimal(r.get("labor"))), calc.money(_to_decimal(r.get("parts"))),
                             calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
-                            _text(r.get("memo"))))
+                            _text(r.get("memo")), tax_rate=_to_decimal(r.get("taxrate")),
+                            tax_parts=_to_bool(r.get("taxparts"), default=True), tax_labor=_to_bool(r.get("taxlabor"))))
             if (ws := sheet("repairorderlines")) is not None:
                 ros = {ro.ro_id: ro for ro in book.repair_orders}
                 for r in _rows(ws):
@@ -853,12 +854,13 @@ class TimecardBook:
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 5: FMT_MONEY})
 
     def _write_repair_orders(self, ws: Worksheet) -> None:
-        _write_header(ws, RO_HEADERS, [12, 12, 10, 24, 24, 12, 12, 11, 12, 9, 30])
+        _write_header(ws, RO_HEADERS, [12, 12, 10, 24, 24, 12, 12, 11, 12, 9, 30, 9, 9, 9])
         lines = ws.parent.create_sheet("RepairOrderLines")
         _write_header(lines, RO_LINE_HEADERS, [12, 11, 22, 10])
         for ro in sorted(self.repair_orders, key=lambda ro: (ro.ro_date, ro.ro_id)):
             ws.append([ro.ro_id, ro.ro_date, ro.ro_number, ro.customer, ro.vehicle, float(ro.labor), float(ro.parts),
-                       float(ro.sales_tax), float(ro.total), ro.paid_by, ro.memo])
+                       float(ro.sales_tax), float(ro.total), ro.paid_by, ro.memo, float(ro.tax_rate),
+                       "Yes" if ro.tax_parts else "No", "Yes" if ro.tax_labor else "No"])
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 6: FMT_MONEY, 7: FMT_MONEY, 8: FMT_MONEY, 9: FMT_MONEY})
             for eid, hrs in ro.lines:
                 emp = self.employees.get(eid)

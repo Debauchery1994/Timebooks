@@ -61,7 +61,9 @@ def snapshot(book: "TimecardBook") -> dict[str, dict[str, str]]:
     for ro in book.repair_orders:
         snap[f"Repair order {ro.ro_id}"] = {
             "date": f"{ro.ro_date}", "number": ro.ro_number, "customer": ro.customer, "labor": _m(ro.labor),
-            "parts": _m(ro.parts), "tax": _m(ro.sales_tax), "paid by": ro.paid_by,
+            "parts": _m(ro.parts), "tax rate": f"{ro.tax_rate:g}%",
+            "taxed on": ", ".join(x for x, on in (("parts", ro.tax_parts), ("labor", ro.tax_labor)) if on) or "nothing",
+            "tax": _m(ro.sales_tax), "paid by": ro.paid_by,
             "book hours": "; ".join(f"{eid} {_m(h)}" for eid, h in ro.lines)}
     snap["Books closed"] = {"through": book.company.closed_through or "(open)"}
     for e in book.employees.values():
