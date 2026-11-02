@@ -84,6 +84,12 @@ class FlatRatePayTests(unittest.TestCase):
         self.assertEqual(again.expenses[0].ro_id, "J0001")
         self.assertEqual(repairs.customers(again), ["Ann Lee", "Bob Ray", "Cy Ng"])
 
+    def test_book_hours_on_a_repair_order_keep_a_person_from_being_deleted(self) -> None:
+        b = _book()
+        self.assertEqual(b.employee_records("E1")["repair orders"], 3)
+        with self.assertRaises(ValueError):
+            b.remove_employee("E1")
+
     def test_each_sale_has_its_own_tax_percent(self) -> None:
         b = _book()
         self.assertEqual(repairs.default_tax(b.company), (D("7.0"), True, False))
