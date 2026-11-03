@@ -1,4 +1,4 @@
-"""Vendors, accounts, vendor 1099 totals and the positive-pay file (1.4).
+"""Vendors, accounts and vendor 1099 totals (1.4).
 
 Vendors: a list of who the business buys from. Expenses carry the vendor's name (and, once linked, its VendorID); the
 Unknown vendors list shows expenses with no vendor yet, and assigning one also moves their receipts into that vendor's
