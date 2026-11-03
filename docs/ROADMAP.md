@@ -48,13 +48,14 @@ checks, and keeping track of what the business spends and takes in, all in one w
 - W-9 details and contact information for each person, with tax ID numbers stored encrypted under their own
   password
 
-**Sales tax**
-- A sales tax percent on each sale, charged on parts and/or labor
-- Sales tax report: collected vs. paid for each filing period
+**Sales and sales tax**
+- **Sales**: customer receipts from the shop's billing software, with the sale, the taxed part and the sales tax;
+  each receipt number is counted once
+- Sales tax report for a month, quarter or year: sales, taxed and not taxed, tax collected, and what's been paid
+- A sales tax percent on each repair order, charged on parts and/or labor
 
 ### 1.7 — Reports and taxes
-- Profit & loss by month, quarter or year; spending by category and vendor; repair order sales by month and
-  customer
+- Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
 - Equipment and assets list with purchase records, for depreciation and appraisals

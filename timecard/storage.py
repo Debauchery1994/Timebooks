@@ -23,6 +23,7 @@ from . import __version__, branding, calc, copies, history
 from . import expenses as expenses_mod
 from .models import (
     Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, RepairOrder,
+    Sale,
     TimeEntry, Trip, Vendor, VendorPayment,
 )
 
@@ -66,6 +67,8 @@ SPLIT_HEADERS = ["ExpenseID", "Category", "Amount"]
 RO_HEADERS = ["RepairOrderID", "Date", "RONumber", "Customer", "Vehicle", "Labor", "Parts", "SalesTax", "Total",
               "PaidBy", "Memo", "TaxRate", "TaxParts", "TaxLabor"]
 RO_LINE_HEADERS = ["RepairOrderID", "EmployeeID", "Employee", "BookHours"]
+SALE_HEADERS = ["SaleID", "Date", "Number", "Customer", "Amount", "Taxable", "SalesTax", "Total", "PaidBy", "Memo",
+                "Source"]
 ENTRY_HEADERS = ["EntryID", "Date", "AccountID", "Kind", "Amount", "Memo", "ToAccountID", "PersonID", "Carried"]
 RECONCILE_HEADERS = ["AccountID", "StatementDate", "StatementBalance", "Finished"]
 CLEARED_HEADERS = ["Key", "StatementDate"]
@@ -87,7 +90,8 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #   8 = 1.5: Advances, ExpenseSplits, AccountEntries, Reconciliations, Cleared and History sheets; Employees
 #       AdvancePerCheck; Payroll AdvanceRepaid; check_background_fade and the save stamp (workbook_id, save_ids, ...)
 #   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact, PtoRate, the Flat rate pay type;
-#       RepairOrders and RepairOrderLines sheets; Expenses RepairOrderID; pto_*, tin_*, sales tax and jobs settings
+#       RepairOrders, RepairOrderLines and Sales sheets; Expenses RepairOrderID; pto_*, tin_*, sales tax, jobs and
+#       sales settings
 SCHEMA_VERSION = 9
 META_KEYS = ("schema_version", "app_version")
 
@@ -253,6 +257,7 @@ class TimecardBook:
         self.vendor_payments: list[VendorPayment] = []
         self.advances: list[Advance] = []
         self.repair_orders: list[RepairOrder] = []
+        self.sales: list[Sale] = []
         self.account_entries: list[AccountEntry] = []
         self.reconciliations: list[Reconciliation] = []
         self.cleared: dict[str, date] = {}   # register line key -> statement date it was reconciled with
@@ -387,6 +392,15 @@ class TimecardBook:
                             calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
                             _text(r.get("memo")), tax_rate=_to_decimal(r.get("taxrate")),
                             tax_parts=_to_bool(r.get("taxparts"), default=True), tax_labor=_to_bool(r.get("taxlabor"))))
+            if (ws := sheet("sales")) is not None:
+                for r in _rows(ws):
+                    sale_id, d = _text(r.get("saleid")), _to_date(r.get("date"))
+                    if sale_id and d is not None:
+                        book.sales.append(Sale(
+                            sale_id, d, _text(r.get("number")), _text(r.get("customer")),
+                            calc.money(_to_decimal(r.get("amount"))), calc.money(_to_decimal(r.get("taxable"))),
+                            calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
+                            _text(r.get("memo")), _text(r.get("source"))))
             if (ws := sheet("repairorderlines")) is not None:
                 ros = {ro.ro_id: ro for ro in book.repair_orders}
                 for r in _rows(ws):
@@ -759,6 +773,7 @@ class TimecardBook:
         self._write_reconciliations(wb.create_sheet("Reconciliations"))   # and the Cleared sheet after it
         self._write_history(wb.create_sheet("History"))
         self._write_repair_orders(wb.create_sheet("RepairOrders"))   # and the RepairOrderLines sheet after it
+        self._write_sales(wb.create_sheet("Sales"))
         if self.logo_png or self.check_background:
             self._write_branding(wb.create_sheet("Branding"))
         return wb
@@ -866,6 +881,13 @@ class TimecardBook:
                 emp = self.employees.get(eid)
                 lines.append([ro.ro_id, eid, emp.display_name if emp else "", float(hrs)])
                 _fmt_row(lines, lines.max_row, {4: FMT_HOURS})
+
+    def _write_sales(self, ws: Worksheet) -> None:
+        _write_header(ws, SALE_HEADERS, [10, 12, 12, 26, 12, 12, 11, 12, 9, 30, 30])
+        for s in sorted(self.sales, key=lambda s: (s.sale_date, s.sale_id)):
+            ws.append([s.sale_id, s.sale_date, s.number, s.customer, float(s.amount), float(s.taxable),
+                       float(s.sales_tax), float(s.total), s.paid_by, s.memo, s.source])
+            _fmt_row(ws, ws.max_row, {2: FMT_DATE, 5: FMT_MONEY, 6: FMT_MONEY, 7: FMT_MONEY, 8: FMT_MONEY})
 
     def _write_expense_splits(self, ws: Worksheet) -> None:
         _write_header(ws, SPLIT_HEADERS, [10, 24, 12])

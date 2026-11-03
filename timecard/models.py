@@ -100,6 +100,9 @@ class Company:
     sales_tax_rate: float = 0.0
     tax_parts: bool = True
     tax_labor: bool = False
+    # Sales (1.6): the customer receipts from the shop's billing software and the sales tax report (Sales tab).
+    use_sales: bool = False
+    lock_sales: bool = False
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -248,6 +251,26 @@ class RepairOrder:
     @property
     def total(self) -> Decimal:
         return self.labor + self.parts + self.sales_tax
+
+
+@dataclass
+class Sale:
+    """One customer receipt (1.6), typed in or (later) imported from the shop's billing software; it can also be a
+    day's or month's total. These are the shop's sales and what the sales tax report adds up. See sales.py."""
+    sale_id: str
+    sale_date: date
+    number: str = ""                   # the receipt / invoice number on the billing software's receipt
+    customer: str = ""
+    amount: Decimal = Decimal("0")     # the sale before tax
+    taxable: Decimal = Decimal("0")    # the part of `amount` that was taxed
+    sales_tax: Decimal = Decimal("0")  # tax collected (owed to the state, not income)
+    paid_by: str = "Card"              # Card | Cash | Check | Other
+    memo: str = ""
+    source: str = ""                   # "" = typed in; else the file it was imported from
+
+    @property
+    def total(self) -> Decimal:
+        return self.amount + self.sales_tax
 
 
 @dataclass
