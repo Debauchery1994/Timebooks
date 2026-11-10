@@ -88,8 +88,8 @@ class Company:
     check_background_fade: int = 18
     # Which copy of the workbook this is (1.5), written on every save so a PC copy and a USB copy can be compared:
     # the workbook's own id, the ids of its last saves (newest first), and where / when it was last saved.
-    # PTO balances (1.6): hours given each Jan 1 once past the waiting period; 0 = PTO isn't tracked.
-    pto_allowance_hours: float = 0.0
+    # PTO balances (1.6): how long after the hire date PTO starts. The hours are set per person
+    # (Employee.pto_allowance_hours): not everyone gets PTO.
     pto_waiting_months: int = 12
     # The tax ID password's salt and a check value (taxid.py); the password itself is never stored.
     tin_salt: str = ""
@@ -132,6 +132,7 @@ class Employee:
     w9_date: date | None = None
     advance_per_check: Decimal = Decimal("0")   # taken off each paycheck until cash advances are paid back (1.5)
     hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
+    pto_allowance_hours: Decimal = Decimal("0")  # PTO hours this person is given a year; 0 = they don't get PTO
     # Flat rate only: the negotiated hourly rate PTO is paid at (0 = PTO unpaid). Never shown, like pay_rate.
     pto_rate: Decimal = Decimal("0")
     # W-9 details and contact (1.6). The tax ID itself is only ever stored encrypted (taxid.py): tin_enc, plus its

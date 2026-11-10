@@ -207,6 +207,11 @@ class JobsTab(PinLockable, ttk.Frame):
     def book(self):
         return self.app.book
 
+    def pin_required(self, company) -> bool:
+        """Locked when Repair Orders is, and also when Pay & Checks is: job profit takes off flat-rate pay, so with
+        the book hours next to it a pay rate could be worked out."""
+        return any(getattr(company, f"lock_{k}", False) for k in ("jobs", "payroll"))
+
     def on_pin_unlock(self, quiet: bool) -> None:
         self.refresh()
         super().on_pin_unlock(quiet)

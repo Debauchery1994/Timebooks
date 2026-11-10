@@ -551,6 +551,13 @@ class EmployeesTab(PinLockable, ttk.Frame):
         ttk.Label(hired, text="  (for PTO)", style="Muted.TLabel").pack(side="left")
         hired.grid(row=r, column=1, sticky="w", pady=3)
         r += 1
+        self.v_pto = tk.StringVar(value="")
+        ttk.Label(form, text="PTO a year").grid(row=r, column=0, sticky="w", pady=3)
+        pto_row = ttk.Frame(form)
+        ttk.Entry(pto_row, textvariable=self.v_pto, width=8).pack(side="left")
+        ttk.Label(pto_row, text="  hours (blank = no PTO)", style="Muted.TLabel").pack(side="left")
+        pto_row.grid(row=r, column=1, sticky="w", pady=3)
+        r += 1
         self.v_rate = tk.StringVar(value="Rate on file: -")
         ttk.Label(form, textvariable=self.v_rate, style="Muted.TLabel", wraplength=300, justify="left").grid(
             row=r, column=1, sticky="w", pady=(6, 0))
@@ -689,6 +696,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_w9.set(e.w9_on_file)
         self.v_w9_date.set(e.w9_date.isoformat() if e.w9_date else "")
         self.v_hired.set(e.hire_date.isoformat() if e.hire_date else "")
+        self.v_pto.set(f"{e.pto_allowance_hours.normalize():f}" if e.pto_allowance_hours else "")
         self.btn_deact.configure(text="No Longer With Company" if e.active else "Reactivate")
 
     def _advanced_text(self, eid: str) -> str:
@@ -723,6 +731,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_w9.set(False)
         self.v_w9_date.set("")
         self.v_hired.set("")
+        self.v_pto.set("")
         self.btn_deact.configure(text="No Longer With Company")
 
     def _show_basis(self) -> None:
@@ -752,12 +761,20 @@ class EmployeesTab(PinLockable, ttk.Frame):
         except ValueError as exc:
             messagebox.showwarning("Employees", f"Hired: {exc}", parent=self)
             return None
+        try:
+            pto_hours = Decimal(self.v_pto.get().strip() or "0")
+            if not pto_hours.is_finite() or not 0 <= pto_hours <= 2000:
+                raise ArithmeticError
+        except ArithmeticError:
+            messagebox.showwarning("Employees", "PTO a year: enter the hours (e.g. 40), or leave it blank if this "
+                                   "person doesn't get PTO.", parent=self)
+            return None
         return dict(first_name=first, last_name=last, address1=self.v["address1"].get().strip(),
                     address2=self.v["address2"].get().strip(), pay_type=self.v["pay_type"].get() or "Hourly",
                     salary_basis=self.v["salary_basis"].get() or "Annual",
                     active=bool(self.v_active.get()), notes=self.notes.get("1.0", "end").strip(),
                     w9_on_file=bool(self.v_w9.get()), w9_date=w9_date if self.v_w9.get() else None,
-                    hire_date=hired)
+                    hire_date=hired, pto_allowance_hours=calc.money(pto_hours))
 
     def add(self) -> None:
         if self.book is None:

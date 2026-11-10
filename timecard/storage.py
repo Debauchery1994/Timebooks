@@ -39,7 +39,8 @@ FMT_HOURS = "0.00"
 EMPLOYEE_HEADERS = ["EmployeeID", "FirstName", "LastName", "Address1", "Address2",
                     "PayType", "PayRate", "Active", "Notes", "SalaryBasis", "ClockPin", "W9OnFile", "W9Date",
                     "AdvancePerCheck", "HireDate", "LegalName", "BusinessName", "TaxClass", "TinType", "TinLast4",
-                    "TinEncrypted", "Phone", "Email", "EmergencyContact", "EmergencyPhone", "PtoRate"]
+                    "TinEncrypted", "Phone", "Email", "EmergencyContact", "EmergencyPhone", "PtoRate",
+                    "PtoHours"]
 TIMELOG_HEADERS = ["Date", "EmployeeID", "Employee", "In1", "Out1", "In2", "Out2",
                    "LunchDeductMin", "Hours", "Notes", "SalaryHours", "HoursType", "In3", "Out3"]
 PAYROLL_HEADERS = ["CheckNumber", "CheckDate", "PeriodStart", "PeriodEnd", "EmployeeID", "Employee",
@@ -89,7 +90,7 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #   7 = 1.4: Vendors, Accounts and VendorPayments sheets; Expenses AccountID
 #   8 = 1.5: Advances, ExpenseSplits, AccountEntries, Reconciliations, Cleared and History sheets; Employees
 #       AdvancePerCheck; Payroll AdvanceRepaid; check_background_fade and the save stamp (workbook_id, save_ids, ...)
-#   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact, PtoRate, the Flat rate pay type;
+#   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact, PtoRate, PtoHours, the Flat rate pay type;
 #       RepairOrders, RepairOrderLines and Sales sheets; Expenses RepairOrderID; pto_*, tin_*, sales tax, jobs and
 #       sales settings
 SCHEMA_VERSION = 9
@@ -522,6 +523,7 @@ class TimecardBook:
             tin_enc=_text(r.get("tinencrypted")), phone=_text(r.get("phone")), email=_text(r.get("email")),
             emergency_contact=_text(r.get("emergencycontact")), emergency_phone=_text(r.get("emergencyphone")),
             pto_rate=max(calc.money(_to_decimal(r.get("ptorate"))), Decimal("0")),
+            pto_allowance_hours=max(calc.money(_to_decimal(r.get("ptohours"))), Decimal("0")),
         )
 
     @staticmethod
@@ -801,7 +803,8 @@ class TimecardBook:
                        emp.clock_pin, "Yes" if emp.w9_on_file else "No", emp.w9_date,
                        float(emp.advance_per_check), emp.hire_date, emp.legal_name, emp.business_name,
                        emp.tax_class, emp.tin_type, emp.tin_last4, emp.tin_enc, emp.phone, emp.email,
-                       emp.emergency_contact, emp.emergency_phone, float(calc.money(emp.pto_rate))])
+                       emp.emergency_contact, emp.emergency_phone, float(calc.money(emp.pto_rate)),
+                       float(calc.money(emp.pto_allowance_hours))])
             ws.cell(ws.max_row, EMPLOYEE_HEADERS.index("TinLast4") + 1).number_format = "@"   # text: "0123"
             if emp.w9_date:
                 ws.cell(ws.max_row, 13).number_format = FMT_DATE

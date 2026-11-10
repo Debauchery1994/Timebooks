@@ -1,9 +1,9 @@
 """PTO balances (1.6): a yearly allowance of paid time off, given each January 1 once a person is past the waiting
 period (the shop's rule: one week a year after the first year), with nothing carried over.
 
-Used = the PTO days marked on the Time Card in the workbook's year (Holiday and Sick days don't count). Left can go
-below zero: the Time Card still allows it and the balance shows it, so the owner decides. Company.pto_allowance_hours
-of 0 means PTO isn't tracked.
+The hours are set per person (Employee.pto_allowance_hours, on the Employees tab): not everyone gets PTO, and 0
+means that person doesn't. Used = the PTO days marked on the Time Card in the workbook's year (Holiday and Sick days
+don't count). Left can go below zero: the Time Card still allows it and the balance shows it, so the owner decides.
 """
 from __future__ import annotations
 
@@ -49,19 +49,15 @@ def eligible_from(emp: Employee, company: Company) -> date | None:
     return _add_months(emp.hire_date, max(int(company.pto_waiting_months or 0), 0))
 
 
-def tracked(company: Company) -> bool:
-    return Decimal(str(company.pto_allowance_hours or 0)) > 0
-
-
 def balance(book: "TimecardBook", emp: Employee) -> Balance | None:
-    """The person's PTO for the workbook's year, or None when PTO isn't tracked. The full allowance counts from the
+    """The person's PTO for the workbook's year, or None when they don't get PTO. The full allowance counts from the
     year their waiting period ends (it's given each January 1 after that)."""
     company = book.company
-    if not tracked(company):
+    if emp.pto_allowance_hours <= 0:
         return None
     year = company.year
     starts = eligible_from(emp, company)
-    allowance = calc.money(Decimal(str(company.pto_allowance_hours))) if starts is not None and \
+    allowance = calc.money(emp.pto_allowance_hours) if starts is not None and \
         starts <= date(year, 12, 31) else ZERO
     used = sum((calc.leave_hours(e) for (eid, d), e in book.entries.items()
                 if eid == emp.employee_id and d.year == year and calc.hours_type(e) == "PTO"), ZERO)
@@ -69,7 +65,7 @@ def balance(book: "TimecardBook", emp: Employee) -> Balance | None:
 
 
 def describe(book: "TimecardBook", emp: Employee) -> str:
-    """e.g. "PTO 2026: 40.00 h, used 8.00, left 32.00" ("" when PTO isn't tracked)."""
+    """e.g. "PTO 2026: 40.00 h, used 8.00, left 32.00" ("" when the person doesn't get PTO)."""
     b = balance(book, emp)
     if b is None:
         return ""

@@ -331,6 +331,15 @@ stored (collect W-9s).
 - A locked tab locks again when you leave it, after 5 idle minutes, and with File > Lock PIN-Protected Tabs Now.
   Opening a workbook applies its settings (the open tab too); saving Company Settings applies them to the other tabs.
   Wrong-PIN count and the 30-second lockout are shared by every lock screen.
+- A tab that shows another tab's amounts locks with it (`pin_required`): Accounts also locks when Pay & Checks or
+  Expenses is locked; Repair Orders also locks when Pay & Checks is (job profit takes off flat-rate pay, and with
+  the book hours beside it a pay rate could be worked out).
+- **PTO balances** (`pto.py`): the yearly hours are set per person (`Employee.pto_allowance_hours`, Employees tab,
+  `PtoHours` column; 0 / blank = that person gets no PTO, and nothing about PTO is shown for them). The waiting
+  period (`Company.pto_waiting_months`) counts from the hire date; the full hours count from the year it ends;
+  nothing carries over.
+- **Tax ID key**: the unlocked key (`App.tin_key`) is only reused when `taxid.key_fits` says it belongs to the open
+  workbook's current password, and is dropped when another workbook opens or the Employees tab is left or locked.
 
 ## Features on/off (Company Settings)
 - `Company.use_timecards` (Time Card and Year Log tabs) and `Company.use_payroll` (Pay & Checks), both on by default
