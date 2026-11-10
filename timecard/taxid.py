@@ -33,6 +33,12 @@ def has_password(company: "Company") -> bool:
     return bool(company.tin_salt and company.tin_check)
 
 
+def key_fits(company: "Company", key: BackupKey | None) -> bool:
+    """True when `key` was made for this workbook's current tax ID password (not another workbook's, and not the
+    one from before the password was changed)."""
+    return key is not None and has_password(company) and key.salt.hex() == company.tin_salt
+
+
 def _fernet(key: BackupKey):
     from cryptography.fernet import Fernet
     return Fernet(key.key)
@@ -55,8 +61,8 @@ def set_password(company: "Company", employees: list["Employee"], password: str,
     key = make_key(password, salt)
     company.tin_salt, company.tin_check = salt.hex(), _fernet(key).encrypt(_CHECK).decode("ascii")
     for e in employees:
-        if reset and e.tin_enc:
-            e.tin_enc = ""
+        if reset:
+            e.tin_enc = e.tin_last4 = ""   # the masked number goes too: there's nothing behind it any more
         elif e.employee_id in plain:
             e.tin_enc = encrypt(key, plain[e.employee_id])
     return key

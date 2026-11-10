@@ -350,6 +350,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.app.status(f"Calculated {len(self.preview)} check(s) for {fmt_period(p)}.")
 
     def _render_preview(self) -> None:
+        selected = self.tree.selection()   # kept across the rebuild: Record & Print Selected goes by it
         self.tree.delete(*self.tree.get_children())
         tot_h = tot_ot = tot_amt = tot_adj = tot_adv = tot_net = Decimal("0")
         for eid, item in sorted(self.preview.items(), key=lambda kv: kv[1]["emp"].display_name.lower()):
@@ -374,6 +375,7 @@ class PayrollTab(PinLockable, ttk.Frame):
                                      fmt_hours(tot_h if self.ot_enabled else tot_h + tot_ot), fmt_hours(tot_ot),
                                      fmt_money(tot_amt), self._fmt_adj(tot_adj), self._fmt_adj(tot_adv),
                                      fmt_money(tot_net), ""))
+        self.tree.selection_set([iid for iid in selected if iid in self.preview])
 
     @staticmethod
     def _fmt_adj(x: Decimal) -> str:
@@ -550,7 +552,8 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.app.refresh_all()
         # show who is left to pay, with the adjustments, advances and memos already typed for them
         self.preview, self.preview_period = waiting, p
-        self.calculate(quiet=True)
+        if not self.locked:   # the idle lock can come down while a question was open; unlocking calculates
+            self.calculate(quiet=True)
         done = f"Recorded {len(records)} checks." + (f" Reprinted {len(reprints)}." if reprints else "")
         records = sorted(records + reprints, key=lambda r: r.check_number)
         self._print_checks(records, f"Checks {p[0]:%Y-%m-%d} to {p[1]:%Y-%m-%d} #{numbers[0]}-{numbers[-1]}.pdf",
@@ -642,6 +645,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.book.void_check(n)
         self.app.mark_dirty()
         self.load_recorded()
+        self.calculate(quiet=True)   # they're no longer "already paid": the check can be written again
         self.app.status(f"Check #{n} voided.{self.app.save_hint()}")
 
     def alignment_test(self) -> None:

@@ -191,6 +191,8 @@ class DetailsDialog(ModalDialog):
     def __init__(self, master, book: TimecardBook, emp: Employee, app: "App"):
         self.book, self.emp, self.app = book, emp, app
         self.key = getattr(app, "tin_key", None)
+        if not taxid.key_fits(book.company, self.key):
+            self.key = None
         self.tin_open = False
         super().__init__(master, f"Tax & Contact Details: {emp.full_name}")
 
@@ -249,8 +251,7 @@ class DetailsDialog(ModalDialog):
             pw = TaxPasswordDialog(self, "Set a Tax ID Password").show()
             if not pw:
                 return False
-            self.key = taxid.set_password(company, list(self.book.employees.values()), pw)
-            self.app.mark_dirty()
+            self._new_key(taxid.set_password(company, list(self.book.employees.values()), pw))
             return True
         pw = simpledialog.askstring("Tax ID", "Tax ID password:", show="•", parent=self)
         if not pw:
@@ -261,6 +262,12 @@ class DetailsDialog(ModalDialog):
             messagebox.showwarning("Tax ID", str(exc), parent=self)
             return False
         return True
+
+    def _new_key(self, key) -> None:
+        """The password was set or changed: the workbook already holds it, so the app's key follows right away
+        (also when this window is then cancelled), or the next number would be stored under the old one."""
+        self.key = self.app.tin_key = key
+        self.app.mark_dirty()
 
     def _open_tin(self) -> None:
         if self.tin_open or not self._unlock():
@@ -285,9 +292,8 @@ class DetailsDialog(ModalDialog):
             return
         pw = TaxPasswordDialog(self, "New Tax ID Password").show()
         if pw:
-            self.key = taxid.set_password(self.book.company, list(self.book.employees.values()), pw,
-                                          old_key=self.key)
-            self.app.mark_dirty()
+            self._new_key(taxid.set_password(self.book.company, list(self.book.employees.values()), pw,
+                                             old_key=self.key))
             messagebox.showinfo("Tax ID", "The tax ID password is changed.", parent=self)
 
     def _forgot(self) -> None:
@@ -300,10 +306,8 @@ class DetailsDialog(ModalDialog):
             return
         pw = TaxPasswordDialog(self, "New Tax ID Password").show()
         if pw:
-            self.key = taxid.set_password(self.book.company, list(self.book.employees.values()), pw, reset=True)
-            for e in self.book.employees.values():
-                e.tin_last4 = "" if not e.tin_enc else e.tin_last4
-            self.app.mark_dirty()
+            self._new_key(taxid.set_password(self.book.company, list(self.book.employees.values()), pw,
+                                             reset=True))
             self.e_tin.configure(state="normal")
             self.e_tin.delete(0, "end")
             self.e_tin.configure(state="disabled" if not self.tin_open else "normal")

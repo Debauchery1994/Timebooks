@@ -560,6 +560,7 @@ class App(tk.Tk):
             self.after_cancel(self._autosave_job)
             self._autosave_job = None
         self.book = book
+        self.tin_key = None   # another workbook has its own tax ID password
         self._autosave_paused = self._autosave_failed = self._snapshot_taken = False
         self.payroll_tab.period_chosen = False
         self._show_book_ui(True)
@@ -601,6 +602,8 @@ class App(tk.Tk):
             return
         self.commit_pending()
         current = self.nb.nametowidget(self.nb.select())
+        if current is not self.employees_tab:
+            self.tin_key = None   # forgotten on leaving Employees, also when that tab isn't locked by the PIN
         for tab in self.pin_tabs:
             if current is not tab and not tab.locked:
                 tab.lock()

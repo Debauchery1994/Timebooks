@@ -254,24 +254,21 @@ class JobsTab(PinLockable, ttk.Frame):
         return next((ro for ro in self.book.repair_orders if sel and ro.ro_id == sel[0]), None)
 
     def _paid_warning(self, before: RepairOrder | None, after: RepairOrder | None) -> str:
-        """Mechanics already paid (a recorded check) for the period of a repair order whose book hours changed."""
-        old = dict(before.lines) if before else {}
-        new = dict(after.lines) if after else {}
-        changed = {eid for eid in old.keys() | new.keys() if old.get(eid) != new.get(eid)}
-        paid = []
-        for ro in (before, after):
-            if ro is None:
-                continue
-            for r in self.book.payroll:
-                if not r.voided and r.employee_id in changed and r.period_start <= ro.ro_date <= r.period_end:
-                    paid.append(f"{r.employee_name} (check #{r.check_number}, {r.period_start:%m/%d}-"
-                                f"{r.period_end:%m/%d})")
+        """Mechanics already paid (a recorded check) for a pay period whose book hours this change alters: hours
+        added, removed or changed, or the repair order's date moved into or out of the period."""
+        def hours_in(ro: RepairOrder | None, r) -> Decimal:   # the person's book hours on `ro` that check `r` covers
+            if ro is None or not r.period_start <= ro.ro_date <= r.period_end:
+                return ZERO
+            return sum((h for eid, h in ro.lines if eid == r.employee_id), ZERO)
+
+        paid = [f"{r.employee_name} (check #{r.check_number}, {r.period_start:%m/%d}-{r.period_end:%m/%d})"
+                for r in self.book.payroll if not r.voided and hours_in(before, r) != hours_in(after, r)]
         return ", ".join(dict.fromkeys(paid))
 
     def _save(self, before: RepairOrder | None, after: RepairOrder | None) -> bool:
         warn = self._paid_warning(before, after)
         if warn and not messagebox.askyesno("Repair Order", f"Already paid for that period: {warn}. Changing "
-                                            "book hours here won't change a check that's been written (an "
+                                            "book hours or the date here won't change a check that's been written (an "
                                             "adjustment on the next check can). Save anyway?", parent=self):
             return False
         return True
