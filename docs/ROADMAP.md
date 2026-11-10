@@ -27,37 +27,9 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.3.2 | **Clock in / out from a phone** (QR code + personal PIN), a third In/Out pair, W-9 on file, duplicate expense check, exact reading of emailed PDF receipts, installer fits small screens |
 | 1.4 | **Vendors**: vendor list, assign unknown vendors (receipts move to the vendor's folder), vendor checks in Pay & Checks on the same checkbook as payroll, vendor 1099 totals; **Accounts**: record which bank account or card paid |
 | 1.5 | **Accounts tab**: balances from an opening balance, money in and out (deposits, owner draws and contributions, loans, transfers; owner and loan money kept out of profit and loss), monthly reconcile against the bank statement; **close a month or year**; **change history** for every money edit; split one expense across categories; **cash advances** to employees, paid back a set amount per check; **restore from backup**, encrypted backups for cloud folders, and a check between the PC and USB copies of a workbook; a faded picture on blank check stock; add a vendor while writing a vendor check |
+| 1.6 | **Year end**: a checklist for reconciling December, closing the books, annual statements and 1099 totals, the new year's workbook and a backup; reconcile from the bank's statement file; a notice when the last backup is getting old; **Repair orders** with each job's cost and what it brought in, **flat-rate workers** paid for book hours, a sales tax percent on each repair order; **PTO balances** for the people who get PTO; **Pay & Checks**: pay one person at a time, checks calculated when the tab opens, leave out or reprint someone already paid; W-9 and contact details with tax ID numbers stored encrypted; **Sales** from customer receipts and a **sales tax report** by month, quarter or year |
 
 ## Coming next
-
-### 1.6 — The shop: year end, repair orders, time off and sales tax
-
-**Year end**
-- A year-end checklist that walks through reconciling December, closing the books, annual statements and
-  1099 totals, the new year's workbook and a backup
-- Reconcile from the bank's statement file: matching items are ticked for you
-- A warning when the last backup is getting old or the backup folder isn't connected
-
-**Repair orders and pay**
-- **Repair orders**: each job's customer, vehicle, labor, parts, how they paid and each mechanic's book hours; tag
-  parts bought for a job and see what each job cost and brought in
-- **Flat-rate workers**: paid for the book hours on their repair orders, with time off at a separately agreed rate
-- **PTO balances**: hours earned, used and left, with a yearly allowance after a waiting period
-
-**Pay & Checks**
-- Pay and print one person's check at a time, or everyone's at once
-- Checks are calculated as soon as the tab opens
-- When someone already has a check for the pay period: leave them out, or print that same check again
-
-**People**
-- W-9 details and contact information for each person, with tax ID numbers stored encrypted under their own
-  password
-
-**Sales and sales tax**
-- **Sales**: customer receipts from the shop's billing software, with the sale, the taxed part and the sales tax;
-  each receipt number is counted once
-- Sales tax report for a month, quarter or year: sales, taxed and not taxed, tax collected, and what's been paid
-- A sales tax percent on each repair order, charged on parts and/or labor
 
 ### 1.7 — Reports and taxes
 - Import sales from the billing software's PDF, reviewed before saving
