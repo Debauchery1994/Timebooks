@@ -32,7 +32,7 @@ Run from source: `..\.venv\Scripts\python -m timecard` (package dir `timecard/ti
 | `checks.py` | agent B | reportlab PDFs: checks, payroll register, printable time card |
 | `app.py` + `__main__.py` | agent C | entry point (`app.py` re-exports `ui.app.main`) |
 | `ui/` | | tkinter GUI, one module per tab: `common` (themes, settings, helpers, widgets), `pin` (PIN dialogs and lock overlay), `dialogs`, `update_dialogs`, `timecard_tab`, `employees_tab`, `yearlog_tab`, `payroll_tab`, `company_tab`, `app` (main window) |
-| `tests/` | each agent | `unittest` tests, run with `..\.venv\Scripts\python -m unittest discover -s tests` from `timecard/` |
+| `tests/` | each agent | `unittest` tests, run with `.venv\Scripts\python -m unittest discover -s tests` from the repo root |
 
 ## Workbook schema (sheet names and column headers are exact; row 1 = headers)
 
@@ -276,6 +276,14 @@ stored (collect W-9s).
   before the setting existed load as `one`, matching 1.1.1) = Pay & Checks opens on the pay period containing today; `one` = hold one pay period back and open on the period before it. Until the user picks a
   period, opening the tab re-applies this. Calculate names hourly people skipped for having no hours in the period when
   they have unpaid hours in another one.
+- **Pay & Checks calculates by itself** when the tab is opened (or unlocked, when it is behind the PIN) and after
+  checks are recorded: `calculate(quiet=True)` says everything in the note under the list, never in pop-ups, and keeps
+  typed adjustments, advances and memos for the same period. The Calculate button still shows the pop-ups.
+- **One check at a time**: Record & Print Selected records and prints only the people selected in the calculated
+  list; Record Pay & Print Checks does everyone. Both take the next check numbers.
+- **Already paid** (`AlreadyPaidDialog`): someone with a non-voided check for the period never gets a second one from
+  these buttons. Don't Print leaves them out; Reprint prints the check they already have (same number, nothing
+  recorded), in the same PDF as any new checks. A real second check means voiding the first.
 - **Company Settings is behind the PIN** like Employees (bank routing/account numbers live there): same LockOverlay,
   the settings form is removed from the layout while locked, it relocks when the tab is left, on the 5-minute idle
   lock and from File → Lock Employees and Company Settings. Both lock screens share one wrong-PIN count/lockout,

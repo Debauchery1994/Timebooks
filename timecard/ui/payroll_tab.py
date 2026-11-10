@@ -14,6 +14,7 @@ from .common import (
     FlowFrame, THREE_UP_LAYOUTS, _has_pay_hours, fmt_hours, fmt_money, fmt_period, is_salaried, open_file, parse_date,
     parse_money, period_index_for, style_tree,
 )
+from .dialogs import AlreadyPaidDialog
 from .pin import PinLockable
 from .vendor_checks_panel import VendorChecksPanel
 
@@ -81,6 +82,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.btn_record = ttk.Button(btns, text="Record Pay & Print Checks", style="Accent.TButton",
                                      command=self.record_and_print)
         self.btn_record.pack(side="left")
+        ttk.Button(btns, text="Record & Print Selected", command=self.record_selected).pack(side="left", padx=(6, 0))
         self.btn_reprint = ttk.Button(btns, text="Reprint Checks", command=self.reprint)
         self.btn_reprint.pack(side="left", padx=6)
         ttk.Button(btns, text="Print Register", command=self.print_register).pack(side="left")
@@ -100,7 +102,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.rtree.pack(fill="both", expand=True)
 
     HINT = ("Double-click Adjustment (positive deducts, negative adds, e.g. a reimbursement), Advance (cash advance "
-            "paid back) or Memo to edit.")
+            "paid back) or Memo to edit. To pay one person at a time, click their name, then Record & Print Selected.")
 
     @property
     def book(self):
@@ -191,7 +193,8 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.on_period_change()
 
     def on_shown(self) -> None:
-        """Tab opened: until the user picks a period, follow the default (hours may have been entered since)."""
+        """Tab opened: until the user picks a period, follow the default (hours may have been entered since), then
+        calculate, so the period's checks are there without clicking Calculate."""
         if self.book is not None and self.book.company.use_vendors:
             self.vendor_panel.refresh()      # vendors may have been added or renamed on the Vendors tab
         if self.book is not None and not self.period_chosen and not self.preview and self.periods:
@@ -199,8 +202,14 @@ class PayrollTab(PinLockable, ttk.Frame):
             if idx != self.cb_period.current():
                 self.cb_period.current(idx)
                 self.on_period_change()
-                return
         self.load_recorded()
+        if not self.locked:   # a locked tab calculates when it's unlocked
+            self.calculate(quiet=True)
+
+    def on_pin_unlock(self, quiet: bool) -> None:
+        if self.winfo_ismapped():
+            self.calculate(quiet=True)
+        super().on_pin_unlock(quiet)
 
     def on_period_change(self) -> None:
         self.preview.clear()
@@ -220,11 +229,12 @@ class PayrollTab(PinLockable, ttk.Frame):
                                       fmt_hours(r.regular_hours + r.overtime_hours), fmt_money(r.gross_pay),
                                       fmt_money(r.net_pay), "Yes" if r.voided else "No"))
 
-    def _check_date(self) -> date | None:
+    def _check_date(self, quiet: bool = False) -> date | None:
         try:
             return parse_date(self.v_check_date.get())
         except ValueError as exc:
-            messagebox.showwarning("Pay & Checks", str(exc), parent=self)
+            if not quiet:
+                messagebox.showwarning("Pay & Checks", str(exc), parent=self)
             return None
 
     @staticmethod
@@ -260,13 +270,15 @@ class PayrollTab(PinLockable, ttk.Frame):
         before = self._compute(item, 0, check_date)
         item["advance"] = advances.repayment_for(self.book, item["emp"], before.net_pay)
 
-    def calculate(self) -> None:
+    def calculate(self, quiet: bool = False) -> None:
+        """Preview the period's checks. `quiet` (the tab calculating by itself) says everything in the note under the
+        list instead of in pop-ups."""
         if self.book is None:
             return
         self.app.commit_pending()
         self._apply_columns()
         p = self.selected_period()
-        cd = self._check_date()
+        cd = self._check_date(quiet)
         if p is None or cd is None:
             return
         start, end = p
@@ -328,11 +340,11 @@ class PayrollTab(PinLockable, ttk.Frame):
             notes.append("Note: withholding % values under Company Settings > Advanced are not zero and are "
                          "being subtracted from the check amounts.")
         self.v_note.set("  ".join(notes) or f"{len(self.preview)} check(s) ready. " + self.HINT)
-        if no_rate:
+        if no_rate and not quiet:
             messagebox.showwarning("Pay & Checks", "These contractors have hours but no pay rate on file and "
                                    "were excluded:\n\n" + "\n".join(no_rate) +
                                    "\n\nSet a rate on the Employees tab, then Calculate again.", parent=self)
-        if dups:
+        if dups and not quiet:
             messagebox.showwarning("Pay & Checks", "Checks for this period are already recorded for:\n\n" +
                                    "\n".join(dups), parent=self)
         self.app.status(f"Calculated {len(self.preview)} check(s) for {fmt_period(p)}.")
@@ -459,7 +471,11 @@ class PayrollTab(PinLockable, ttk.Frame):
             item["record"] = self._compute(item, 0, cd)
         self._render_preview()
 
-    def record_and_print(self) -> None:
+    def record_selected(self) -> None:
+        self.record_and_print(only_selected=True)
+
+    def record_and_print(self, only_selected: bool = False) -> None:
+        """Record and print the calculated checks: all of them, or only the people selected in the list."""
         if self.book is None:
             return
         if not self.preview or self.preview_period != self.selected_period():
@@ -473,18 +489,31 @@ class PayrollTab(PinLockable, ttk.Frame):
             messagebox.showwarning("Pay & Checks", money.closed_message(self.book), parent=self)
             return
         items = sorted(self.preview.values(), key=lambda it: it["emp"].display_name.lower())
-        dups = [it for it in items if it["dup"]]
-        if dups:
-            ans = messagebox.askyesnocancel(
-                "Already paid", f"{len(dups)} contractor(s) already have a check for this period:\n\n" +
-                "\n".join(it["emp"].full_name for it in dups) +
-                "\n\nYes = include them anyway (extra check)\nNo = skip them", parent=self)
-            if ans is None:
+        if only_selected:
+            chosen = set(self.tree.selection())
+            items = [it for it in items if it["emp"].employee_id in chosen]
+            if not items:
+                messagebox.showinfo("Pay & Checks", "Click a name in the list first, then Record & Print Selected. "
+                                    "(Hold Ctrl to pick more than one.)", parent=self)
                 return
-            if not ans:
-                items = [it for it in items if not it["dup"]]
+        dups = [it for it in items if it["dup"]]
+        reprints: list[PayrollRecord] = []   # checks they already have, printed again; never a second check
+        if dups:
+            choice = AlreadyPaidDialog(self, [it["emp"].full_name for it in dups]).show()
+            if choice is None:
+                return
+            items = [it for it in items if not it["dup"]]
+            if choice == "reprint":
+                again = {it["emp"].employee_id for it in dups}
+                reprints = [r for r in self.book.records_for_period(*self.preview_period)
+                            if not r.voided and r.employee_id in again]
         if not items:
-            messagebox.showinfo("Pay & Checks", "There are no checks to record.", parent=self)
+            if reprints:
+                reprints.sort(key=lambda r: r.check_number)
+                self._print_checks(reprints, f"Checks reprint #{reprints[0].check_number}-"
+                                   f"{reprints[-1].check_number}.pdf", f"Reprinted {len(reprints)} check(s).")
+            else:
+                messagebox.showinfo("Pay & Checks", "There are no checks to record.", parent=self)
             return
         start_no = simpledialog.askinteger("Starting check number", "First check number:", parent=self,
                                            initialvalue=vendor_payments.next_check_number(self.book), minvalue=1)
@@ -499,9 +528,14 @@ class PayrollTab(PinLockable, ttk.Frame):
             return
         records = [self._compute(it, n, cd) for it, n in zip(items, numbers)]
         total = sum((r.net_pay for r in records), Decimal("0"))
+        if len(records) == 1:
+            what = f"Record check #{numbers[0]} to {items[0]['emp'].full_name} for {fmt_money(total)}"
+        else:
+            what = (f"Record {len(records)} check(s) totaling {fmt_money(total)}\n"
+                    f"numbered {numbers[0]}-{numbers[-1]}")
+        also = f"\n\nAlso printing again: {len(reprints)} check(s) already recorded." if reprints else ""
         if not messagebox.askyesno(
-                "Record pay", f"Record {len(records)} check(s) totaling {fmt_money(total)}\n"
-                f"numbered {numbers[0]}-{numbers[-1]}, dated {cd:%m/%d/%Y}?\n\n"
+                "Record pay", f"{what}, dated {cd:%m/%d/%Y}?{also}\n\n"
                 "The workbook will be saved and the checks PDF opened.", parent=self):
             return
         self.book.record_payroll(records)
@@ -510,10 +544,17 @@ class PayrollTab(PinLockable, ttk.Frame):
             messagebox.showwarning("Pay & Checks", "The checks were recorded but the workbook is NOT saved yet. "
                                    "Save it before closing.", parent=self)
         p = self.preview_period
+        paid = {r.employee_id for r in records}
+        waiting = {eid: it for eid, it in self.preview.items() if eid not in paid}
         self.on_period_change()
         self.app.refresh_all()
+        # show who is left to pay, with the adjustments, advances and memos already typed for them
+        self.preview, self.preview_period = waiting, p
+        self.calculate(quiet=True)
+        done = f"Recorded {len(records)} checks." + (f" Reprinted {len(reprints)}." if reprints else "")
+        records = sorted(records + reprints, key=lambda r: r.check_number)
         self._print_checks(records, f"Checks {p[0]:%Y-%m-%d} to {p[1]:%Y-%m-%d} #{numbers[0]}-{numbers[-1]}.pdf",
-                           f"Recorded {len(records)} checks.")
+                           done)
 
     def _start_position(self, count: int | None) -> int | None:
         """Ask which slot to start at, but only for the 3-per-page layouts."""

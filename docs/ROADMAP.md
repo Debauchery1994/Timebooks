@@ -44,6 +44,11 @@ checks, and keeping track of what the business spends and takes in, all in one w
 - **Flat-rate workers**: paid for the book hours on their repair orders, with time off at a separately agreed rate
 - **PTO balances**: hours earned, used and left, with a yearly allowance after a waiting period
 
+**Pay & Checks**
+- Pay and print one person's check at a time, or everyone's at once
+- Checks are calculated as soon as the tab opens
+- When someone already has a check for the pay period: leave them out, or print that same check again
+
 **People**
 - W-9 details and contact information for each person, with tax ID numbers stored encrypted under their own
   password
@@ -55,6 +60,7 @@ checks, and keeping track of what the business spends and takes in, all in one w
 - A sales tax percent on each repair order, charged on parts and/or labor
 
 ### 1.7 — Reports and taxes
+- Import sales from the billing software's PDF, reviewed before saving
 - Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer

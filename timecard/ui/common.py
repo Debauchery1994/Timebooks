@@ -711,8 +711,7 @@ class ModalDialog(tk.Toplevel):
         self.initial_focus = self.body(body)
         btns = ttk.Frame(outer, padding=(0, 12, 0, 0))
         btns.pack(fill="x")
-        ttk.Button(btns, text="Cancel", command=self.cancel).pack(side="right")
-        ttk.Button(btns, text="OK", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
+        self.buttons(btns)
         self.bind("<Return>", lambda e: self.ok())
         self.bind("<Escape>", lambda e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
@@ -731,6 +730,11 @@ class ModalDialog(tk.Toplevel):
 
     def body(self, frame):  # pragma: no cover - overridden
         return None
+
+    def buttons(self, frame) -> None:
+        """The buttons along the bottom: OK and Cancel, unless a subclass needs its own words."""
+        ttk.Button(frame, text="Cancel", command=self.cancel).pack(side="right")
+        ttk.Button(frame, text="OK", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
 
     def apply(self) -> bool:  # pragma: no cover - overridden
         return True

@@ -409,3 +409,36 @@ class StartPositionDialog(ModalDialog):
     def apply(self) -> bool:
         self.result = int(self.v.get())
         return True
+
+
+class AlreadyPaidDialog(ModalDialog):
+    """People in the checks being recorded already have a check for the pay period: leave them out ("skip", also
+    Enter), or print the check they already have again ("reprint": same number, nothing new recorded)."""
+
+    def __init__(self, master, names: list[str]):
+        self.names = names
+        super().__init__(master, "Already paid")
+
+    def body(self, f):
+        n = len(self.names)
+        ttk.Label(f, text=f"{n} {'person already has' if n == 1 else 'people already have'} a check for this pay "
+                  "period:").pack(anchor="w")
+        ttk.Label(f, text="\n".join(self.names), justify="left").pack(anchor="w", padx=12, pady=8)
+        ttk.Label(f, text="Don't Print leaves them out. Reprint prints the check they already have again, with the "
+                  "same check number; they are not paid twice.", style="Muted.TLabel", justify="left",
+                  wraplength=460).pack(anchor="w")
+
+    def buttons(self, frame) -> None:
+        ttk.Button(frame, text="Cancel", command=self.cancel).pack(side="right")
+        ttk.Button(frame, text="Reprint", command=self.reprint).pack(side="right", padx=(0, 8))
+        skip = ttk.Button(frame, text="Don't Print", style="Accent.TButton", command=self.ok)
+        skip.pack(side="right", padx=(0, 8))
+        self.initial_focus = skip
+
+    def reprint(self) -> None:
+        self.result = "reprint"
+        self.destroy()
+
+    def apply(self) -> bool:
+        self.result = "skip"
+        return True
