@@ -19,8 +19,9 @@ import io
 import os
 from datetime import date, timedelta
 from decimal import Decimal
+from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
@@ -965,7 +966,7 @@ def render_register(records: list[PayrollRecord], book: "TimecardBook", out_path
     voided_rows = []
     for r in recs:
         row = []
-        for i, (hdr, fn, kind, _w) in enumerate(cols):
+        for i, (_hdr, fn, kind, _w) in enumerate(cols):
             if kind == "name":
                 emp = book.employees.get(r.employee_id)
                 row.append((emp.display_name if emp is not None else r.employee_name) or r.employee_id)
@@ -984,7 +985,7 @@ def render_register(records: list[PayrollRecord], book: "TimecardBook", out_path
             voided_rows.append(len(data) - 1)
     n_live = len(recs) - len(voided_rows)
     tot_row = []
-    for i, (hdr, fn, kind, _w) in enumerate(cols):
+    for i, (_hdr, _fn, kind, _w) in enumerate(cols):
         if kind == "name":
             tot_row.append(f"TOTALS ({n_live} check{'s' if n_live != 1 else ''})")
         elif kind == "money":

@@ -13,7 +13,7 @@ import tkinter as tk
 import time as _time
 import traceback
 import webbrowser
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -62,7 +62,7 @@ class App(tk.Tk):
         self._setup_style()
         self._restore_geometry()
         self.report_callback_exception = self._report_exception
-        sys.excepthook = lambda et, ev, tb: self._report_exception(et, ev, tb)
+        sys.excepthook = self._report_exception
 
         self._build_menu()
         self._build_header()

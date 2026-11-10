@@ -427,7 +427,7 @@ class CompanyTab(PinLockable, ttk.Frame):
 
     def _pick_color(self) -> None:
         cur = self.vars["brand_color"].get().strip()
-        rgb, hx = colorchooser.askcolor(color=branding.brand_color(cur), parent=self, title="Brand color")
+        _rgb, hx = colorchooser.askcolor(color=branding.brand_color(cur), parent=self, title="Brand color")
         if hx:
             self.vars["brand_color"].set(hx.upper())
 

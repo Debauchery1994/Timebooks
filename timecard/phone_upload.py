@@ -10,12 +10,12 @@ import re
 import secrets
 import socket
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable
 
 from . import expenses
 

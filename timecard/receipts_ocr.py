@@ -33,10 +33,10 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence
 
 __all__ = [
     "OcrUnavailableError", "ReceiptReadError", "OcrWord", "OcrLine", "OcrResult", "Field", "LineItem",
@@ -464,7 +464,7 @@ def _rows(raw_lines: list[list[OcrWord]], angle: float | None = None) -> list[Oc
             best[1] = max(best[1], g[1])
             best[2].extend(g[2])
     lines = []
-    for top, bottom, words in rows:
+    for _top, _bottom, words in rows:
         words.sort(key=lambda w: w.x)
         text = " ".join(w.text for w in words)
         x0 = min(w.x for w in words)
@@ -623,11 +623,6 @@ class ReceiptFields:
             names.append("items")
         return names
 
-    def as_dict(self) -> dict[str, object]:
-        out: dict[str, object] = {n: getattr(self, n).value for n in self.SCALAR_FIELDS}
-        out["items"] = [(i.description, i.amount) for i in self.items]
-        return out
-
 
 # ---- text normalisation ------------------------------------------------------------------------------------------
 
@@ -686,10 +681,7 @@ def _edit1(a: str, b: str) -> bool:
         return sum(x != y for x, y in zip(a, b)) == 1
     if len(a) > len(b):
         a, b = b, a
-    for i in range(len(b)):
-        if b[:i] + b[i + 1:] == a:
-            return True
-    return False
+    return any(b[:i] + b[i + 1:] == a for i in range(len(b)))
 
 
 _FUZZY_WORDS = ("TOTAL", "SUBTOTAL", "BALANCE", "AMOUNT", "CHANGE", "TENDERED")
@@ -981,7 +973,7 @@ def extract_fields(ocr_text_lines: Sequence[str] | str | OcrResult, *, known_ven
 
     # ---- vendor: first meaningful line near the top -------------------------------------------------------
     first_label = next((ln.index for ln in lines if ln.kind in ("subtotal", "total", "due", "tax")), len(lines))
-    top = [ln for ln in lines[: min(len(lines), 10, max(first_label, 1))]]
+    top = lines[: min(len(lines), 10, max(first_label, 1))]
     vendor_field = Field()
     if known_vendors:
         for ln in top[:8]:
@@ -1007,7 +999,7 @@ def extract_fields(ocr_text_lines: Sequence[str] | str | OcrResult, *, known_ven
         for value, unusual in _dates_in(ln.raw, today):
             date_hits.append((value, not unusual and not context_skip, ln))
         if not _dates_in(ln.raw, today):
-            for value, unusual in _dates_in(ln.fixed, today):
+            for value, _unusual in _dates_in(ln.fixed, today):
                 date_hits.append((value, False, ln))
     def policy_date(hit) -> bool:   # "RETURN BY 11/19/26", or a return-policy table under such a heading
         ln = hit[2]
@@ -1132,7 +1124,7 @@ def extract_fields(ocr_text_lines: Sequence[str] | str | OcrResult, *, known_ven
                                          or re.search(r"X{3,}|\d{4}\s*$", ln.raw.upper())
                                          or word in ("VISA", "MASTERCARD", "AMEX", "DISCOVER", "APPLE PAY",
                                                      "GOOGLE PAY", "EBT")):
-                if word in ("CARD", "CHIP", "TAP", "CONTACTLESS", "CREDIT", "DEBIT") and ln.kind not in ("tender",) \
+                if word in ("CARD", "CHIP", "TAP", "CONTACTLESS", "CREDIT", "DEBIT") and ln.kind != "tender" \
                         and not re.search(r"\*{2,}|X{3,}|\d{4}\s*$", ln.raw.upper()):
                     continue
                 pay = _field("Card", ln.kind == "tender" or word in ("VISA", "MASTERCARD", "AMEX", "DISCOVER"),

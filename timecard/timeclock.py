@@ -16,10 +16,10 @@ import queue
 import secrets
 import threading
 import time as _time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable
 from urllib.parse import parse_qs
 
 from .models import TimeEntry
@@ -200,7 +200,6 @@ class ClockServer:
                 else:
                     self._page(answer.get("message") or "That PIN wasn't recognised.", 403)
 
-        ThreadingHTTPServer.daemon_threads = True
         self.httpd = ThreadingHTTPServer((host if bind is None else bind, port), Handler)
         self.httpd.block_on_close = False   # closing TimeBooks never waits on a phone mid-request
         self.host, self.port = host, self.httpd.server_address[1]

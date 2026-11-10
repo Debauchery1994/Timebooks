@@ -91,7 +91,7 @@ def guess_columns(headers: list[str]) -> dict[str, int]:
     are recognised before the description, and card / account number columns are never taken for money."""
     out: dict[str, int] = {}
     for i, h in enumerate(h.lower().strip() for h in headers):
-        number_col = any(w in h for w in ("card", "number", "#")) or h.endswith(" no") or h.endswith(" no.")
+        number_col = any(w in h for w in ("card", "number", "#")) or h.endswith((" no", " no."))
         if "date" in h and "date" not in out:
             out["date"] = i
         elif number_col:

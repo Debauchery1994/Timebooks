@@ -482,7 +482,7 @@ class TimeCardTab(PinLockable, ttk.Frame):
         except ValueError:
             cur = self.book.get_entry(row.eid, row.d).lunch_deduct_min
             sp.set(str(cur))
-            self.app.status(f"Lunch deduct must be a number of minutes from 0 to 240.", error=True)
+            self.app.status("Lunch deduct must be a number of minutes from 0 to 240.", error=True)
             return
         if sp.get() != str(v):
             sp.set(str(v))
