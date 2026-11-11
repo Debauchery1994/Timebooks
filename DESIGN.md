@@ -285,8 +285,8 @@ stored (collect W-9s).
   these buttons. Don't Print leaves them out; Reprint prints the check they already have (same number, nothing
   recorded), in the same PDF as any new checks. A real second check means voiding the first.
 - **Company Settings is behind the PIN** like Employees (bank routing/account numbers live there): same LockOverlay,
-  the settings form is removed from the layout while locked, it relocks when the tab is left, on the 5-minute idle
-  lock and from File → Lock Employees and Company Settings. Both lock screens share one wrong-PIN count/lockout,
+  the settings form is removed from the layout while locked, and it relocks with the other locked tabs (when the
+  PIN's 20 minutes are up, or from File → Lock PIN-Protected Tabs Now). Both lock screens share one wrong-PIN count/lockout,
   a screen built before a PIN existed can't be used to replace it, and unsaved Company edits survive a relock.
 
 ## Year Log
@@ -328,8 +328,12 @@ stored (collect W-9s).
   the switches and bank numbers live there.
 - `ui/pin.py: PinLockable` is the one lock every tab uses: locking takes the tab's widgets off the screen (so Tab can't
   reach them) and shows the PIN screen; unlocking puts them back. Tabs hook `on_pin_lock` / `on_pin_unlock`.
-- A locked tab locks again when you leave it, after 5 idle minutes, and with File > Lock PIN-Protected Tabs Now.
-  Opening a workbook applies its settings (the open tab too); saving Company Settings applies them to the other tabs.
+- **One PIN entry opens every locked tab for 20 minutes** (1.6.1; `pin.PIN_UNLOCK_SECONDS`, `App.start_pin_session`):
+  it's the same PIN for all of them, so the tabs no longer lock when you leave them and there is no idle lock. They
+  all lock again 20 minutes after the PIN was typed (not extended by use; the status bar warns a minute before),
+  with File > Lock PIN-Protected Tabs Now, and when a workbook is opened.
+  Opening a workbook applies its settings (the open tab too); saving Company Settings applies them to the other tabs
+  (a tab newly ticked there stays open until the 20 minutes are up).
   Wrong-PIN count and the 30-second lockout are shared by every lock screen.
 - A tab that shows another tab's amounts locks with it (`pin_required`): Accounts also locks when Pay & Checks or
   Expenses is locked; Repair Orders also locks when Pay & Checks is (job profit takes off flat-rate pay, and with

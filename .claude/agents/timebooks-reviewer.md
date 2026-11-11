@@ -22,8 +22,10 @@ Read `DESIGN.md` first: it is the contract (workbook schema, business rules, che
 3. **Workbook safety:** saves are atomic (temp file + replace); loading an older workbook must not lose or change data;
    saving must not drop columns/sheets/rows it doesn't understand; former team members' history is never deleted.
 4. **PIN-protected tabs** (Company Settings always; any other tab the owner ticks under Company Settings > Locked by
-   PIN; one shared lock, `PinLockable` in `timecard/ui/pin.py`) show nothing while locked, relock when the tab is left /
-   after the idle timeout, and can't be reached by keyboard focus while locked. There is one PIN for the whole app.
+   PIN; one shared lock, `PinLockable` in `timecard/ui/pin.py`) show nothing while locked, and can't be reached by
+   keyboard focus while locked. There is one PIN for the whole app: entering it opens every locked tab for 20
+   minutes (`PIN_UNLOCK_SECONDS`, `App.start_pin_session`); they all relock when that time is up, from File > Lock
+   PIN-Protected Tabs Now, and when a workbook is opened. They no longer relock on leaving a tab or when idle (1.6.1).
 5. **Check numbers** come from `Company.next_check_number`, never repeat, and voided checks are excluded from totals.
 6. Updates only download from this repo's GitHub releases and verify size/SHA-256 before running.
 7. **Dialogs: never read a widget after the dialog has closed.** `ModalDialog.show()` returns after `ok()` has

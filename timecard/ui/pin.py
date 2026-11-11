@@ -12,7 +12,7 @@ from .common import F, ModalDialog
 
 MAX_PIN_TRIES = 5
 LOCKOUT_SECONDS = 30
-IDLE_LOCK_SECONDS = 5 * 60
+PIN_UNLOCK_SECONDS = 20 * 60   # one PIN entry opens every locked tab for this long (1.6.1)
 
 
 class ChangePinDialog(ModalDialog):
@@ -168,6 +168,8 @@ class SecurityQuestionDialog(ModalDialog):
 class PinLockable:
     """Mixin for a tab that can be locked behind the app's one PIN. Locking takes everything in the tab off the
     screen (not just covered, so Tab can't reach it) and shows the PIN screen; unlocking puts it all back.
+    It's one PIN for every tab, so typing it on any lock screen opens them all (App.start_pin_session), and they
+    stay open whichever tab is shown until PIN_UNLOCK_SECONDS are up.
 
     `pin_key` names the Company setting `lock_<key>` that turns the lock on ("" = always locked, for Company
     Settings). Tabs hook `on_pin_lock` (e.g. clear what they show) and `on_pin_unlock` (refresh)."""
@@ -179,7 +181,8 @@ class PinLockable:
     locked = False
 
     def init_pin_lock(self) -> None:
-        self.overlay = LockOverlay(self, self.unlock, what=self.pin_what, purpose=self.pin_purpose)
+        self.overlay = LockOverlay(self, lambda: self.app.start_pin_session(self), what=self.pin_what,
+                                   purpose=self.pin_purpose)
         self._pin_hidden: list = []
         if self.pin_locked_by_default:
             self.lock()
@@ -208,14 +211,14 @@ class PinLockable:
             w.pack(**info) if how == "pack" else w.grid()
         self._pin_hidden = []
         self.on_pin_unlock(quiet)
-        self.app.note_activity()
 
     def on_pin_lock(self) -> None:
         pass
 
     def on_pin_unlock(self, quiet: bool) -> None:
         if not quiet:
-            self.app.status(f"{self.pin_what} unlocked. They lock again when you leave this tab.")
+            self.app.status(f"Locked tabs are open for {PIN_UNLOCK_SECONDS // 60} minutes. To lock them sooner: "
+                            "File > Lock PIN-Protected Tabs Now.")
 
 
 class LockOverlay(ttk.Frame):

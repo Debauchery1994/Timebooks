@@ -263,8 +263,8 @@ class CompanyTab(PinLockable, ttk.Frame):
         rows["Features"] += 2
         ttk.Label(frames["Locked by PIN"], style="Muted.TLabel", wraplength=420, justify="left",
                   text="Locked tabs ask for the PIN set up when TimeBooks was installed (File > Change PIN to "
-                       "change it) and lock again when you leave them or after 5 minutes. Company Settings is "
-                       "always locked.").grid(row=rows["Locked by PIN"], column=0, columnspan=2, sticky="w",
+                       "change it). Entering it opens every locked tab for 20 minutes, whichever tab you're on; "
+                       "File > Lock PIN-Protected Tabs Now locks them sooner. Company Settings is always locked.").grid(row=rows["Locked by PIN"], column=0, columnspan=2, sticky="w",
                                               pady=(8, 0))
         ttk.Label(frames["Checks"], text="Check stock, MICR font and offsets apply to the printed layouts.",
                   style="Muted.TLabel", wraplength=360).grid(row=rows["Checks"], column=0, columnspan=2,

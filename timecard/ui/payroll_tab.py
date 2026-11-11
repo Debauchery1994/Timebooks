@@ -552,7 +552,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.app.refresh_all()
         # show who is left to pay, with the adjustments, advances and memos already typed for them
         self.preview, self.preview_period = waiting, p
-        if not self.locked:   # the idle lock can come down while a question was open; unlocking calculates
+        if not self.locked:   # the PIN's 20 minutes can run out while a question was open; unlocking calculates
             self.calculate(quiet=True)
         done = f"Recorded {len(records)} checks." + (f" Reprinted {len(reprints)}." if reprints else "")
         records = sorted(records + reprints, key=lambda r: r.check_number)

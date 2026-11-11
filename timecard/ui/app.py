@@ -41,7 +41,7 @@ from .year_end_dialog import YearEndDialog
 from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog, StartPositionDialog
 from .employees_tab import EmployeesTab
 from .payroll_tab import PayrollTab
-from .pin import ChangePinDialog, IDLE_LOCK_SECONDS, SecurityQuestionDialog
+from .pin import ChangePinDialog, PIN_UNLOCK_SECONDS, SecurityQuestionDialog
 from .timecard_tab import TimeCardTab
 from .update_dialogs import DownloadDialog, UpdateDialog
 from .yearlog_tab import YearLogTab
@@ -109,10 +109,9 @@ class App(tk.Tk):
         self._show_book_ui(False)
 
         self.protocol("WM_DELETE_WINDOW", self.exit)
-        self._last_activity = _time.monotonic()
-        for seq in ("<KeyPress>", "<ButtonPress>", "<Motion>"):
-            self.bind_all(seq, self.note_activity, add="+")
-        self._idle_job = self.after(10_000, self._idle_check)
+        self._pin_until = 0.0        # when the PIN's 20 minutes are up (time.monotonic(); 0 = not entered)
+        self._pin_warned = False
+        self._pin_job = self.after(10_000, self._pin_check)
         self.bind_all("<Control-s>", lambda e: (self.save(), "break")[1])
         self.bind_all("<Control-o>", lambda e: (self.open_dialog(), "break")[1])
         self.bind_all("<Control-n>", lambda e: (self.new_year_workbook(), "break")[1])
@@ -604,9 +603,6 @@ class App(tk.Tk):
         current = self.nb.nametowidget(self.nb.select())
         if current is not self.employees_tab:
             self.tin_key = None   # forgotten on leaving Employees, also when that tab isn't locked by the PIN
-        for tab in self.pin_tabs:
-            if current is not tab and not tab.locked:
-                tab.lock()
         if current in self.pin_tabs and current.locked:
             current.overlay.show()   # refreshes create/unlock mode if a PIN was set on the other tab
             current.overlay.focus_pin()
@@ -626,10 +622,6 @@ class App(tk.Tk):
     def commit_pending(self) -> None:
         if self.book is not None:
             self.timecard_tab.commit_pending()
-
-    # ----- PIN / idle lock
-    def note_activity(self, _e=None) -> None:
-        self._last_activity = _time.monotonic()
 
     # ----- phone clock-in
     def apply_clock(self) -> None:
@@ -753,29 +745,53 @@ class App(tk.Tk):
         return [t for t in self.lockable_tabs if t.pin_required(company)]
 
     def apply_pin_locks(self, lock_current: bool = False) -> None:
-        """Match the tabs to the Locked by PIN settings: lock newly locked tabs (the open one too when a workbook
-        is opened, not while the owner is changing the settings) and open tabs that are no longer locked."""
+        """Match the tabs to the Locked by PIN settings: open tabs that are no longer locked, and lock the ones that
+        are. A workbook being opened locks them all and ends the PIN's 20 minutes (`lock_current`); while those are
+        running (the owner changing the settings), a newly locked tab stays open until they are up."""
         current = self.nb.nametowidget(self.nb.select()) if self.nb.select() else None
+        if lock_current:
+            self._pin_until = 0.0
         required = self.pin_tabs
         for tab in self.lockable_tabs:
-            if tab in required and not tab.locked and (lock_current or tab is not current):
+            if tab in required and not tab.locked and not self.pin_session_open:
                 tab.lock()
             elif tab not in required and tab.locked:
                 tab.unlock(quiet=True)
         if current in required and current.locked:
             current.overlay.focus_pin()
 
-    def _idle_check(self) -> None:
+    # ----- the PIN's 20 minutes
+    @property
+    def pin_session_open(self) -> bool:
+        return _time.monotonic() < self._pin_until
+
+    def start_pin_session(self, entered_on) -> None:
+        """The PIN was typed on a tab's lock screen: it's the same PIN for every tab, so they all open, and stay
+        open on whichever tab for PIN_UNLOCK_SECONDS."""
+        self._pin_until = _time.monotonic() + PIN_UNLOCK_SECONDS
+        self._pin_warned = False
+        for tab in sorted(self.lockable_tabs, key=lambda t: t is entered_on):   # its status message comes last
+            if tab.locked:
+                tab.unlock(quiet=tab is not entered_on)
+
+    def _pin_check(self) -> None:
         open_tabs = [t for t in self.pin_tabs if not t.locked]
-        if open_tabs and _time.monotonic() - self._last_activity >= IDLE_LOCK_SECONDS:
-            for tab in open_tabs:
-                tab.lock()
-            self.status("Locked tabs locked again after 5 minutes of inactivity.")
-        self._idle_job = self.after(10_000, self._idle_check)
+        left = self._pin_until - _time.monotonic()
+        if open_tabs and left <= 0:
+            self.lock_pin_tabs()
+            self.status(f"Locked tabs locked again: {PIN_UNLOCK_SECONDS // 60} minutes since the PIN was entered.")
+        elif open_tabs and left <= 60 and not self._pin_warned:
+            self._pin_warned = True
+            self.status("Locked tabs lock again in 1 minute. Save what you're typing.")
+        self._pin_job = self.after(10_000, self._pin_check)
 
     def lock_pin_tabs(self) -> None:
+        self._pin_until = 0.0
         for tab in self.pin_tabs:
             tab.lock()
+        current = self.nb.nametowidget(self.nb.select()) if self.nb.select() else None
+        if current in self.pin_tabs:
+            current.overlay.focus_pin()
         self.status("Locked tabs locked.")
 
     def change_pin(self) -> None:
