@@ -331,7 +331,9 @@ stored (collect W-9s).
 - **One PIN entry opens every locked tab for 20 minutes** (1.6.1; `pin.PIN_UNLOCK_SECONDS`, `App.start_pin_session`):
   it's the same PIN for all of them, so the tabs no longer lock when you leave them and there is no idle lock. They
   all lock again 20 minutes after the PIN was typed (not extended by use; the status bar warns a minute before),
-  with File > Lock PIN-Protected Tabs Now, and when a workbook is opened.
+  with File > Lock PIN-Protected Tabs Now, and when a workbook is opened. When the time runs out under an open
+  dialog the lock waits for it to close. The lock can now come down mid-edit, so Employees sets unsaved typing in
+  its form aside on a lock and puts it back on unlock (same workbook only), as Company Settings keeps its edits.
   Opening a workbook applies its settings (the open tab too); saving Company Settings applies them to the other tabs
   (a tab newly ticked there stays open until the 20 minutes are up).
   Wrong-PIN count and the 30-second lockout are shared by every lock screen.

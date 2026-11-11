@@ -775,15 +775,17 @@ class App(tk.Tk):
                 tab.unlock(quiet=tab is not entered_on)
 
     def _pin_check(self) -> None:
+        self._pin_job = self.after(10_000, self._pin_check)   # first: a failed lock is tried again
         open_tabs = [t for t in self.pin_tabs if not t.locked]
         left = self._pin_until - _time.monotonic()
         if open_tabs and left <= 0:
+            if self.grab_current() is not None:
+                return   # a window of ours is open over the tabs (they can't be used behind it): lock when it closes
             self.lock_pin_tabs()
             self.status(f"Locked tabs locked again: {PIN_UNLOCK_SECONDS // 60} minutes since the PIN was entered.")
         elif open_tabs and left <= 60 and not self._pin_warned:
             self._pin_warned = True
             self.status("Locked tabs lock again in 1 minute. Save what you're typing.")
-        self._pin_job = self.after(10_000, self._pin_check)
 
     def lock_pin_tabs(self) -> None:
         self._pin_until = 0.0

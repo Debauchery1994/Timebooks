@@ -195,12 +195,14 @@ class PinLockable:
             self.overlay.show()
             return
         self.locked = True
-        self.on_pin_lock()
-        self._pin_hidden = [(w, "pack", w.pack_info()) for w in self.pack_slaves()] + \
-                           [(w, "grid", None) for w in self.grid_slaves()]
-        for w, how, _info in self._pin_hidden:
-            w.pack_forget() if how == "pack" else w.grid_remove()
-        self.overlay.show()
+        try:
+            self.on_pin_lock()
+        finally:   # whatever a tab's own clean-up does, the tab goes off the screen
+            self._pin_hidden = [(w, "pack", w.pack_info()) for w in self.pack_slaves()] + \
+                               [(w, "grid", None) for w in self.grid_slaves()]
+            for w, how, _info in self._pin_hidden:
+                w.pack_forget() if how == "pack" else w.grid_remove()
+            self.overlay.show()
 
     def unlock(self, quiet: bool = False) -> None:
         if not self.locked:

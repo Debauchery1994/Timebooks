@@ -625,16 +625,51 @@ class EmployeesTab(PinLockable, ttk.Frame):
             open_file(pdf)
 
     # ----- PIN lock
+    _form_base: tuple | None = None    # the form as it was filled in (a person opened, or New): to spot unsaved typing
+    _kept_form: tuple | None = None    # (workbook, form) set aside by a lock, put back on unlock
+
+    def _form_state(self) -> tuple:
+        return (self.selected, *(self.v[k].get() for k in ("first", "last", "address1", "address2", "salary_basis",
+                                                           "pay_type")),
+                bool(self.v_active.get()), self.notes.get("1.0", "end").strip(), bool(self.v_w9.get()),
+                self.v_w9_date.get(), self.v_hired.get(), self.v_pto.get())
+
+    def _restore_form(self, state: tuple) -> None:
+        """Put back what was typed before a lock, over the saved record of the person it was typed for."""
+        eid, first, last, address1, address2, basis, pay_type, active, notes, w9, w9_date, hired, pto_hours = state
+        if eid is not None:
+            # the form only: selecting their row in the list would load the saved record over the typing
+            self._show(self.book.employees[eid])
+        for key, val in (("first", first), ("last", last), ("address1", address1), ("address2", address2),
+                         ("salary_basis", basis), ("pay_type", pay_type)):
+            self.v[key].set(val)
+        self.v_active.set(active)
+        self.notes.delete("1.0", "end")
+        self.notes.insert("1.0", notes)
+        self.v_w9.set(w9)
+        self.v_w9_date.set(w9_date)
+        self.v_hired.set(hired)
+        self.v_pto.set(pto_hours)
+        self._show_basis()
+
     def on_pin_lock(self) -> None:
-        """Clear all employee details as well as hiding them, and forget the unlocked tax ID password."""
+        """Clear all employee details as well as hiding them, and forget the unlocked tax ID password. Unsaved
+        typing in the form is set aside (the lock can come down mid-edit, when the PIN's 20 minutes are up)."""
         self.app.tin_key = None
+        state = self._form_state()
+        self._kept_form = (self.book, state) if self._form_base is not None and state != self._form_base else None
         self.clear_form()
         self.tree.delete(*self.tree.get_children())
         self.v_count.set("")
 
     def on_pin_unlock(self, quiet: bool) -> None:
         self.refresh()
-        super().on_pin_unlock(quiet)
+        kept, self._kept_form = self._kept_form, None
+        if kept is not None and kept[0] is self.book and (kept[1][0] is None or kept[1][0] in self.book.employees):
+            self._restore_form(kept[1])
+            self.app.status("What you were typing on the Employees tab was kept. Click Save (or Add) to keep it.")
+        else:
+            super().on_pin_unlock(quiet)
 
     @property
     def book(self):
@@ -676,6 +711,10 @@ class EmployeesTab(PinLockable, ttk.Frame):
         e = self.book.employees.get(sel[0])
         if e is None:
             return
+        self._show(e)
+
+    def _show(self, e: Employee) -> None:
+        """Fill the form with the person's saved record."""
         self.selected = e.employee_id
         self.v_id.set(e.employee_id)
         self.v["first"].set(e.first_name)
@@ -698,6 +737,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_hired.set(e.hire_date.isoformat() if e.hire_date else "")
         self.v_pto.set(f"{e.pto_allowance_hours.normalize():f}" if e.pto_allowance_hours else "")
         self.btn_deact.configure(text="No Longer With Company" if e.active else "Reactivate")
+        self._form_base = self._form_state()
 
     def _advanced_text(self, eid: str) -> str:
         given = advances.year_totals(self.book, eid)[1]
@@ -733,6 +773,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_hired.set("")
         self.v_pto.set("")
         self.btn_deact.configure(text="No Longer With Company")
+        self._form_base = self._form_state()
 
     def _show_basis(self) -> None:
         """'Salary is per year / per pay period' only applies to salaried people."""
