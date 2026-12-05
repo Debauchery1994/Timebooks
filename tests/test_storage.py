@@ -242,5 +242,14 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(book.records_for_period(date(2026, 1, 18), date(2026, 1, 31)), [])
 
 
+class ReadAmountTests(unittest.TestCase):
+    def test_amounts_that_arent_numbers_load_as_zero(self):
+        from timecard.storage import _to_decimal
+        for v in ("Infinity", "nan", "-inf", float("inf"), Decimal("NaN"), "abc", None, ""):
+            self.assertEqual(_to_decimal(v), Decimal("0"), v)
+        self.assertEqual(_to_decimal("$1,234.50"), Decimal("1234.50"))
+        self.assertEqual(_to_decimal(3.1), Decimal("3.1"))
+
+
 if __name__ == "__main__":
     unittest.main()

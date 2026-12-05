@@ -133,14 +133,17 @@ def _text(v: Any) -> str:
 def _to_decimal(v: Any) -> Decimal:
     if v is None or v == "":
         return ZERO
-    if isinstance(v, Decimal):
-        return v
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return Decimal(str(v))
     try:
-        return Decimal(str(v).replace("$", "").replace(",", "").strip() or "0")
+        if isinstance(v, Decimal):
+            d = v
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            d = Decimal(str(v))
+        else:
+            d = Decimal(str(v).replace("$", "").replace(",", "").strip() or "0")
     except InvalidOperation:
         return ZERO
+    # "NaN" / "Infinity" typed into a cell aren't amounts: like any other unreadable amount they load as 0
+    return d if d.is_finite() else ZERO
 
 
 def _to_int(v: Any, default: int = 0) -> int:
