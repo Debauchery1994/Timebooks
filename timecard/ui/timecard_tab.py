@@ -4,11 +4,11 @@ from __future__ import annotations
 import dataclasses
 import tkinter as tk
 from datetime import date, time, timedelta
-from decimal import Decimal
 from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from ..models import TimeEntry
 from .. import advances, calc, checks, pto
 from ..storage import TimecardBook
@@ -123,7 +123,7 @@ class TimeCardTab(PinLockable, ttk.Frame):
 
     def _show_advance(self) -> None:
         eid = self.selected_eid() if self.book is not None else None
-        owed = advances.balance(self.book, eid) if eid else Decimal("0")
+        owed = advances.balance(self.book, eid) if eid else ZERO
         if owed:
             self.v_advance.set(fmt_money(owed))
             self.adv_box.pack(side="right")
@@ -524,12 +524,12 @@ class TimeCardTab(PinLockable, ttk.Frame):
         start, end = self.selected_period()
         entries = self.book.entries_for(self.rows[0].eid, start, end)
         summary = calc.summarize_hours(entries, self.book.company, start, end)
-        leave = sum((calc.leave_hours(e) for e in entries), Decimal("0"))
+        leave = sum((calc.leave_hours(e) for e in entries), ZERO)
         self.v_leave.set(fmt_hours(leave))
         self._layout_footer(show_leave=leave > 0 or getattr(self, "_salaried", False))
         weeks = dict(summary.by_week)
         for ws, lbl in self.week_lbls.items():
-            lbl.configure(text=fmt_hours(weeks.get(ws, Decimal("0"))))
+            lbl.configure(text=fmt_hours(weeks.get(ws, ZERO)))
         self.v_reg.set(fmt_hours(summary.regular))
         self.v_ot.set(fmt_hours(summary.overtime))
         self.v_tot.set(fmt_hours(summary.total))

@@ -127,3 +127,14 @@ def ink_color(color: str) -> str:
     """The brand color if it is dark enough to read as text on white paper (4.5:1), else near-black."""
     color = brand_color(color)
     return color if contrast_ratio(color, "#FFFFFF") >= 4.5 else "#222222"
+
+
+def pdf_colors(company):
+    """(ink, tint) for the printed pages, as reportlab colors: the brand color usable as text / lines on white, and
+    a light tint of it for header shading."""
+    from reportlab.lib import colors
+    raw = brand_color(getattr(company, "brand_color", "") or "")
+    b = colors.HexColor(raw)
+    k = 0.88  # mix with white
+    return (colors.HexColor(ink_color(raw)),
+            colors.Color(b.red * (1 - k) + k, b.green * (1 - k) + k, b.blue * (1 - k) + k))

@@ -8,6 +8,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from ..models import TimeEntry
 from .. import calc
 from .common import MONTHS, MONTH_NAMES, documents_dir, fmt_hours, fmt_money, safe_filename, style_tree
@@ -176,7 +177,7 @@ class YearLogTab(PinLockable, ttk.Frame):
         self.tree.delete(*self.tree.get_children())
         self._show_sort_arrow()
         groups = self.groups()
-        total_h, total_off, total_l, days = Decimal("0"), Decimal("0"), 0, 0
+        total_h, total_off, total_l, days = ZERO, ZERO, 0, 0
         for g in groups:
             total_h += g.hours
             total_off += g.leave_hours
@@ -202,24 +203,24 @@ class YearLogTab(PinLockable, ttk.Frame):
         year_entries = self.book.entries_for(self.selected_eid(), date(y, 1, 1), date(y, 12, 31))
         by_emp: dict[str, list[Decimal]] = {}
         for e in year_entries:
-            months = by_emp.setdefault(e.employee_id, [Decimal("0")] * 12)
+            months = by_emp.setdefault(e.employee_id, [ZERO] * 12)
             months[e.work_date.month - 1] += calc.day_hours(e)
         paid = self.paid_ytd()
         want = self.selected_eid()
         for eid in paid:   # anyone paid this year shows, even with no hours logged
             if want is None or eid == want:
-                by_emp.setdefault(eid, [Decimal("0")] * 12)
-        grand = [Decimal("0")] * 12
-        grand_paid = Decimal("0")
+                by_emp.setdefault(eid, [ZERO] * 12)
+        grand = [ZERO] * 12
+        grand_paid = ZERO
         for eid in sorted(by_emp, key=lambda k: self._emp_name(k).lower()):
             months = by_emp[eid]
             grand = [a + b for a, b in zip(grand, months)]
-            grand_paid += paid.get(eid, Decimal("0"))
+            grand_paid += paid.get(eid, ZERO)
             emp = self.book.employees.get(eid)
             tags = ("former",) if emp is not None and not emp.active else ()
             self.mtree.insert("", "end", tags=tags,
                               values=[self._emp_name(eid)] + [fmt_hours(m) if m else "" for m in months]
-                              + [fmt_hours(sum(months)), fmt_money(paid.get(eid, Decimal("0")))])
+                              + [fmt_hours(sum(months)), fmt_money(paid.get(eid, ZERO))])
         if len(by_emp) != 1:
             self.mtree.insert("", "end", tags=("total",), values=["All"] + [
                 fmt_hours(m) if m else "" for m in grand] + [fmt_hours(sum(grand)), fmt_money(grand_paid)])
@@ -230,7 +231,7 @@ class YearLogTab(PinLockable, ttk.Frame):
         out: dict[str, Decimal] = {}
         for r in self.book.payroll:
             if not r.voided and r.check_date.year == y:
-                out[r.employee_id] = out.get(r.employee_id, Decimal("0")) + r.net_pay
+                out[r.employee_id] = out.get(r.employee_id, ZERO) + r.net_pay
         return out
 
     def _on_double(self, event) -> None:

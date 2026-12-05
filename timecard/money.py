@@ -19,13 +19,13 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from .calc import ZERO
 from . import calc
 from .models import AccountEntry, Reconciliation
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
 
-ZERO = Decimal("0")
 # kind -> which way the money goes for the account the entry is on (+1 in, -1 out)
 KINDS = {
     "Deposit": 1,

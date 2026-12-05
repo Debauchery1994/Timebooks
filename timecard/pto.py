@@ -12,13 +12,12 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from .calc import ZERO
 from . import calc
 from .models import Company, Employee
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
-
-ZERO = Decimal("0")
 
 
 @dataclass

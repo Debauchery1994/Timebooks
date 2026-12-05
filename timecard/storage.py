@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.datetime import from_excel
 from openpyxl.worksheet.worksheet import Worksheet
 
+from .calc import ZERO
 from . import __version__, branding, calc, copies, history
 from . import expenses as expenses_mod
 from .models import (
@@ -131,7 +132,7 @@ def _text(v: Any) -> str:
 
 def _to_decimal(v: Any) -> Decimal:
     if v is None or v == "":
-        return Decimal("0")
+        return ZERO
     if isinstance(v, Decimal):
         return v
     if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -139,7 +140,7 @@ def _to_decimal(v: Any) -> Decimal:
     try:
         return Decimal(str(v).replace("$", "").replace(",", "").strip() or "0")
     except InvalidOperation:
-        return Decimal("0")
+        return ZERO
 
 
 def _to_int(v: Any, default: int = 0) -> int:
@@ -515,15 +516,15 @@ class TimecardBook:
             clock_pin=_text(r.get("clockpin")),
             w9_on_file=_to_bool(r.get("w9onfile")),
             w9_date=_to_date(r.get("w9date")),
-            advance_per_check=max(calc.money(_to_decimal(r.get("advancepercheck"))), Decimal("0")),
+            advance_per_check=max(calc.money(_to_decimal(r.get("advancepercheck"))), ZERO),
             hire_date=_to_date(r.get("hiredate")),
             legal_name=_text(r.get("legalname")), business_name=_text(r.get("businessname")),
             tax_class=_text(r.get("taxclass")), tin_type=_text(r.get("tintype")),
             tin_last4="".join(ch for ch in _text(r.get("tinlast4")) if ch.isdigit())[-4:],
             tin_enc=_text(r.get("tinencrypted")), phone=_text(r.get("phone")), email=_text(r.get("email")),
             emergency_contact=_text(r.get("emergencycontact")), emergency_phone=_text(r.get("emergencyphone")),
-            pto_rate=max(calc.money(_to_decimal(r.get("ptorate"))), Decimal("0")),
-            pto_allowance_hours=max(calc.money(_to_decimal(r.get("ptohours"))), Decimal("0")),
+            pto_rate=max(calc.money(_to_decimal(r.get("ptorate"))), ZERO),
+            pto_allowance_hours=max(calc.money(_to_decimal(r.get("ptohours"))), ZERO),
         )
 
     @staticmethod

@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .calc import ZERO
 from . import expenses
 from .models import Account, Expense, Vendor
 
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
     from .storage import TimecardBook
 
 ACCOUNT_KINDS = ("Checking", "Savings", "Credit card", "Cash", "Other")
-ZERO = Decimal("0")
 
 
 def _key(name: str) -> str:

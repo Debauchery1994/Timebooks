@@ -15,6 +15,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from .calc import ZERO
 from .models import Expense, Recurring, Trip
 
 # IRS Schedule C expense lines, so the tax professional can use the totals directly. The owner can add more.
@@ -135,7 +136,7 @@ def matches(e: Expense, month: int | None = None, category: str = "", vendor: st
 
 def totals_by_category(expenses: list[Expense]) -> list[tuple[str, Decimal]]:
     """(category, total amount) largest first; drafts (not reviewed yet) are left out."""
-    totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    totals: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for e in expenses:
         if e.status != "Draft":
             for cat, amt in parts(e):
@@ -234,7 +235,7 @@ def next_trip_id(trips: list[Trip]) -> str:
 
 def account_totals(trips: list[Trip], items: list[Expense], year: int) -> dict[str, tuple[Decimal, Decimal, Decimal]]:
     """Per person ("" = the business): (miles, mileage amount, expenses on their account) in `year`; drafts left out."""
-    out: dict[str, list[Decimal]] = defaultdict(lambda: [Decimal("0"), Decimal("0"), Decimal("0")])
+    out: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO, ZERO])
     for t in trips:
         if t.trip_date.year == year:
             out[t.person_id][0] += t.miles

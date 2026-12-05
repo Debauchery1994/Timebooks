@@ -8,6 +8,7 @@ from decimal import Decimal
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from .. import money
 from .. import vendor_payments as vp
 from .. import vendors
@@ -161,9 +162,9 @@ class AccountsDialog(ModalDialog):
         sel = self.book.accounts.get((self.tree.selection() or [""])[0])
         if not self.show_balances:   # locked: keep the balance it has
             return name, self.v_kind.get() or "Checking", last4, \
-                sel.opening_balance if sel and not new else Decimal("0")
+                sel.opening_balance if sel and not new else ZERO
         try:
-            opening = parse_money(self.v_open.get()) if self.v_open.get().strip() else Decimal("0")
+            opening = parse_money(self.v_open.get()) if self.v_open.get().strip() else ZERO
         except ValueError as exc:
             messagebox.showwarning("Accounts", f"Balance on Jan 1: {exc}", parent=self)
             return None
@@ -255,7 +256,7 @@ class PayBillsDialog(ModalDialog):
             return
         self.ticked.symmetric_difference_update({iid})
         self.tree.set(iid, "pay", "✔" if iid in self.ticked else "")
-        total = sum((e.amount for e in self.bills if e.expense_id in self.ticked), Decimal("0"))
+        total = sum((e.amount for e in self.bills if e.expense_id in self.ticked), ZERO)
         self.e_amount.delete(0, "end")
         if total:
             self.e_amount.insert(0, f"{total:.2f}")
@@ -272,7 +273,7 @@ class PayBillsDialog(ModalDialog):
             messagebox.showwarning("Pay Bills", "Enter the check amount (or double-click the bills it pays).",
                                    parent=self)
             return False
-        if bills and sum((b.amount for b in bills), Decimal("0")) != amount:
+        if bills and sum((b.amount for b in bills), ZERO) != amount:
             messagebox.showwarning("Pay Bills", "The amount must equal the bills ticked.", parent=self)
             return False
         if self.bills and not bills and not messagebox.askyesno(

@@ -27,6 +27,11 @@ def money(x) -> Decimal:
     return x.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def fmt_money(x, symbol: str = "$") -> str:
+    """Money as text, rounded like money(): "$1,234.50" (symbol="" for the bare number on checks)."""
+    return f"{symbol}{money(x):,.2f}"
+
+
 def _dec(x: float | int | Decimal) -> Decimal:
     return x if isinstance(x, Decimal) else Decimal(str(x))
 
@@ -315,9 +320,9 @@ def salary_check_amount(employee: Employee, company: Company) -> Decimal:
 
 def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *,
                     check_number: int, check_date: date, period_start: date, period_end: date,
-                    other_deductions: Decimal = Decimal("0"), memo: str = "",
-                    advance_repaid: Decimal = Decimal("0"), book_hours: Decimal = Decimal("0"),
-                    pto_hours: Decimal = Decimal("0")) -> PayrollRecord:
+                    other_deductions: Decimal = ZERO, memo: str = "",
+                    advance_repaid: Decimal = ZERO, book_hours: Decimal = ZERO,
+                    pto_hours: Decimal = ZERO) -> PayrollRecord:
     """Gross, flat-percent withholding estimate and net for one employee/period. Hourly people are also paid for
     paid time off hours at their regular rate; salaried pay is the salary whatever the hours. A cash advance paid
     back (`advance_repaid`) comes off the net, not the gross. A flat-rate worker is paid `book_hours` x the flat rate,

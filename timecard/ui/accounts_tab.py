@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from .. import bank, calc, money, security
 from ..models import AccountEntry
 from .common import ModalDialog, fmt_money, parse_date, parse_money, style_tree
@@ -17,8 +18,6 @@ from .vendors_tab import AccountsDialog
 
 if TYPE_CHECKING:
     from .app import App
-
-ZERO = Decimal("0")
 
 
 def _signed(x: Decimal) -> str:

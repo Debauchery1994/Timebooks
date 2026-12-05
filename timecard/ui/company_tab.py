@@ -5,10 +5,10 @@ import dataclasses
 import re
 import tkinter as tk
 import webbrowser
-from decimal import Decimal
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from .. import branding, calc
 from .clock_dialog import set_starts_with_windows, starts_with_windows, startup_supported
 from .common import (
@@ -591,7 +591,7 @@ class CompanyTab(PinLockable, ttk.Frame):
                       "They are left out of Pay & Checks until then.", parent=self):
                 return
             for e in per_period:
-                self.book.set_pay_rate(e.employee_id, Decimal("0"))
+                self.book.set_pay_rate(e.employee_id, ZERO)
         if new != c:
             self.book.company = new
             self.app.mark_dirty()

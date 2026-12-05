@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tkinter import font as tkfont, messagebox, ttk
 
+from ..calc import ZERO
 from ..models import Company, Employee, HoursSummary
 from .. import APP_NAME, backup, branding, calc, paths
 
@@ -462,8 +463,7 @@ def _has_pay_hours(hours: HoursSummary) -> bool:
     return hours.total > 0 or hours.paid_leave > 0
 
 
-def fmt_money(x) -> str:
-    return f"${Decimal(x):,.2f}"
+fmt_money = calc.fmt_money
 
 
 def fmt_hours(x) -> str:
@@ -488,7 +488,7 @@ def parse_date(text: str) -> date:
 def parse_money(text: str) -> Decimal:
     cleaned = text.strip().replace("$", "").replace(",", "")
     if not cleaned:
-        return Decimal("0")
+        return ZERO
     try:
         return calc.money(Decimal(cleaned))
     except InvalidOperation:

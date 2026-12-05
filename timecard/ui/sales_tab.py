@@ -8,6 +8,7 @@ from decimal import Decimal
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from .. import calc, money, sales
 from ..models import Sale
 from .common import MONTH_NAMES, ModalDialog, fmt_money, open_file, parse_date, parse_money, style_tree
@@ -15,8 +16,6 @@ from .pin import PinLockable
 
 if TYPE_CHECKING:
     from .app import App
-
-ZERO = Decimal("0")
 
 
 class SaleDialog(ModalDialog):

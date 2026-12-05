@@ -11,13 +11,13 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from .calc import ZERO
 from . import calc
 from .models import Advance, Employee, PayrollRecord
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
 
-ZERO = Decimal("0")
 CARRIED = "Carried over"   # memo of the opening advance made in a new year's workbook
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from .. import expenses, phone_upload, receipts_ocr, scanning
 from .. import money
 from .. import vendor_payments as vp
@@ -172,7 +173,7 @@ class ExpenseDialog(ModalDialog):
         vendor, category = w["vendor"].get().strip(), w["category"].get().strip()
         if self.splits:
             category = expenses.SPLIT
-            if sum((a for _c, a in self.splits), Decimal("0")) != amount:
+            if sum((a for _c, a in self.splits), ZERO) != amount:
                 messagebox.showwarning("Expense", "The split parts don't add up to the amount paid any more. Click "
                                        "Split\u2026 to fix them.", parent=self)
                 return False
@@ -285,7 +286,7 @@ class SplitDialog(ModalDialog):
         if got is None:
             self.v_left.set("Each part needs a category and an amount.")
             return
-        left = self.amount - sum((a for _c, a in got), Decimal("0"))
+        left = self.amount - sum((a for _c, a in got), ZERO)
         self.v_left.set("Adds up." if left == 0 else f"Left to split: {fmt_money(left)}" if left > 0
                         else f"Too much by {fmt_money(-left)}")
 
@@ -299,7 +300,7 @@ class SplitDialog(ModalDialog):
             messagebox.showwarning("Split Expense", "Enter at least two parts, each with a category and an amount.",
                                    parent=self)
             return False
-        if sum((a for _c, a in got), Decimal("0")) != self.amount:
+        if sum((a for _c, a in got), ZERO) != self.amount:
             messagebox.showwarning("Split Expense", f"The parts must add up to {fmt_money(self.amount)}.",
                                    parent=self)
             return False
@@ -763,7 +764,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
         for c, h, _w, _a in self.COLS:
             self.tree.heading(c, text=h + ((" ▼" if self.sort_desc else " ▲") if c == self.sort_col else ""))
         self.tree.delete(*self.tree.get_children())
-        total = Decimal("0")
+        total = ZERO
         cat = self.cb_cat.get() if self.cb_cat.current() > 0 else ""   # a category filter counts only that part
         for e in items:
             paid = e.payment_method + (f" #{e.check_number}" if e.check_number else "")
@@ -774,7 +775,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
                                      e.vendor + ("  (draft)" if draft else "") + ("  ⚠ duplicate?" if dup else ""),
                                      e.category, fmt_money(e.amount), fmt_money(e.tax) if e.tax else "", paid,
                                      "Yes" if e.receipt_file else "", e.memo))
-            total += 0 if draft else sum((a for c, a in expenses.parts(e) if not cat or c == cat), Decimal("0"))
+            total += 0 if draft else sum((a for c, a in expenses.parts(e) if not cat or c == cat), ZERO)
         self.tree.insert("", "end", iid="__total__", tags=("total",),
                          values=(f"{len(items)} shown", "", "", fmt_money(total), "", "", "", ""))
         self.ctree.delete(*self.ctree.get_children())

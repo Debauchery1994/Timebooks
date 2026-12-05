@@ -33,6 +33,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from .calc import ZERO
 from . import advances, branding, calc
 from .models import Company, Employee, PayrollRecord, TimeEntry
 
@@ -65,7 +66,7 @@ def _dec(x) -> Decimal:
 
 
 def _money(x) -> str:
-    return f"{calc.money(_dec(x)):,.2f}"
+    return calc.fmt_money(_dec(x), symbol="")
 
 
 def _hours(x) -> str:
@@ -146,15 +147,6 @@ def _apply_offset(c: rl_canvas.Canvas, company: Company) -> None:
 
 
 # --------------------------------------------------------------------------- branding
-def _brand(company: Company) -> tuple[colors.Color, colors.Color]:
-    """(ink, tint): brand color usable as text/lines on white, and a light tint for header shading."""
-    raw = branding.brand_color(getattr(company, "brand_color", "") or "")
-    ink = colors.HexColor(branding.ink_color(raw))
-    b = colors.HexColor(raw)
-    k = 0.88  # mix with white
-    tint = colors.Color(b.red * (1 - k) + k, b.green * (1 - k) + k, b.blue * (1 - k) + k)
-    return ink, tint
-
 
 def _logo(book, purpose: str) -> bytes:
     """Logo PNG for 'checks' (stubs) or 'reports', or b"" when absent / switched off."""
@@ -621,7 +613,7 @@ def _draw_simple_stub(pg: _Page, top: float, company: Company, rec: PayrollRecor
     """Voucher stub. ``advance_left`` is what the person still owes on cash advances after this check (shown with
     the advance paid back, when the check paid some back)."""
     T = lambda d: top + d  # noqa: E731
-    ink, _tint = _brand(company)
+    ink, _tint = branding.pdf_colors(company)
     lw = _draw_logo(pg.c, logo, 0.5 * inch, pg.y(T(0.08)), 1.4 * inch, 0.45 * inch)
     nx = 0.5 + (lw / inch + 0.15 if lw else 0.0)
     pg.fit_text(nx, T(0.40), company.company_name or "", max(1.5, 6.6 - nx), "Helvetica-Bold", 11)
@@ -717,7 +709,7 @@ def _render_handwrite(live, book, out: Path, sample: bool = False) -> Path:
     header = ["Check #", "Date", "Payee", "Amount", "Amount in Words", "Memo",
               "Written / Initials"]
     data = [header]
-    total = Decimal("0")
+    total = ZERO
     for r in recs:
         emp = _SAMPLE_EMP if sample else book.employees.get(r.employee_id)
         total += _dec(r.net_pay)
@@ -879,7 +871,7 @@ def _doc(out: Path, pagesize, title: str) -> SimpleDocTemplate:
 
 def _header_fn(company: Company, title: str, subtitle: str, logo: bytes = b""):
     """Report page header: optional logo top-left, company name, title/subtitle right, brand rule."""
-    ink, _tint = _brand(company)
+    ink, _tint = branding.pdf_colors(company)
     name = company.company_name or ""
 
     def on_page(c: rl_canvas.Canvas, doc):
@@ -924,7 +916,7 @@ _BASE_TABLE_STYLE = [
 
 def _table_style(company: Company) -> list:
     """Base table style with the header row in the brand tint / ink."""
-    ink, tint = _brand(company)
+    ink, tint = branding.pdf_colors(company)
     return list(_BASE_TABLE_STYLE) + [
         ("BACKGROUND", (0, 0), (-1, 0), tint),
         ("TEXTCOLOR", (0, 0), (-1, 0), ink),
@@ -962,7 +954,7 @@ def render_register(records: list[PayrollRecord], book: "TimecardBook", out_path
              ("Void", lambda r: "VOID" if r.voided else "", "text", 0.4)]
 
     data = [[c[0] for c in cols]]
-    totals = [Decimal("0")] * len(cols)
+    totals = [ZERO] * len(cols)
     voided_rows = []
     for r in recs:
         row = []
@@ -1058,13 +1050,13 @@ def render_timecard(employee: Employee, entries: list[TimeEntry], start: date, e
         ("BOTTOMPADDING", (0, 1), (-1, -1), 4),
     ]
     notes_style = ParagraphStyle("notes", fontName="Helvetica", fontSize=7.5, leading=9)
-    week_total = Decimal("0")
+    week_total = ZERO
     cur_week = None
 
     def add_subtotal(ws: date):
         data.append([f"Week of {_date(ws)}", "", "", "", "", "", "", "Week total", _hours(week_total), ""])
         i = len(data) - 1
-        style.extend([("BACKGROUND", (0, i), (-1, i), _brand(company)[1]),
+        style.extend([("BACKGROUND", (0, i), (-1, i), branding.pdf_colors(company)[1]),
                       ("FONT", (0, i), (-1, i), "Helvetica-Bold", 8),
                       ("SPAN", (0, i), (6, i)),
                       ("LINEABOVE", (0, i), (-1, i), 0.6, INK)])
@@ -1073,7 +1065,7 @@ def render_timecard(employee: Employee, entries: list[TimeEntry], start: date, e
         ws = calc.week_start_for(d, company.week_start)
         if cur_week is not None and ws != cur_week:
             add_subtotal(cur_week)
-            week_total = Decimal("0")
+            week_total = ZERO
         cur_week = ws
         e = by_date.get(d)
         if e is not None:

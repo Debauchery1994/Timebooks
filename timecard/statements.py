@@ -24,13 +24,13 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (HRFlowable, Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer,
                                 Table, TableStyle)
 
+from .calc import ZERO
 from . import branding, calc
 from .models import Employee, PayrollRecord
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
 
-ZERO = Decimal("0")
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 MONEY_FMT = "$#,##0.00"
 SHADE = colors.Color(0.92, 0.92, 0.92)
@@ -80,8 +80,7 @@ def build_statements(book: "TimecardBook", employee_ids: list[str] | None = None
     return sorted(by_id.values(), key=lambda s: (s.employee.last_name.lower(), s.employee.first_name.lower()))
 
 
-def _money(x: Decimal) -> str:
-    return f"${calc.money(x):,.2f}"
+_money = calc.fmt_money
 
 
 def _signed(x: Decimal) -> str:
@@ -102,15 +101,6 @@ def default_basename(book: "TimecardBook") -> str:
 
 
 # ---------------------------------------------------------------- PDF
-
-def _brand(co) -> tuple[colors.Color, colors.Color]:
-    """(ink, tint): brand color readable as text on white, and a light tint for header shading."""
-    raw = branding.brand_color(getattr(co, "brand_color", "") or "")
-    b = colors.HexColor(raw)
-    k = 0.88
-    return (colors.HexColor(branding.ink_color(raw)),
-            colors.Color(b.red * (1 - k) + k, b.green * (1 - k) + k, b.blue * (1 - k) + k))
-
 
 def _logo_flowable(book: "TimecardBook", max_w: float, max_h: float):
     png = getattr(book, "logo_png", b"") or b""
@@ -152,7 +142,7 @@ def render_statements_pdf(book: "TimecardBook", statements: list[AnnualStatement
     year = co.year
     threshold = Decimal(str(co.form_1099_threshold))
     styles = getSampleStyleSheet()
-    ink, tint = _brand(co)
+    ink, tint = branding.pdf_colors(co)
     h1 = ParagraphStyle("h1", parent=styles["Title"], fontSize=16, alignment=0, spaceAfter=2, textColor=ink)
     small = ParagraphStyle("small", parent=styles["Normal"], fontSize=8.5, leading=11)
     note = ParagraphStyle("note", parent=small, textColor=colors.Color(0.35, 0.35, 0.35))

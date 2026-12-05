@@ -8,6 +8,7 @@ from decimal import Decimal
 from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from ..models import Employee
 from .. import advances, calc, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
@@ -102,7 +103,7 @@ class PtoRateDialog(ModalDialog):
     def apply(self) -> bool:
         a, b = self.e1.get().strip(), self.e2.get().strip()
         try:
-            rate = parse_money(a) if a else Decimal("0")
+            rate = parse_money(a) if a else ZERO
         except ValueError:
             rate = None
         if rate is None or rate < 0 or a != b:
@@ -388,13 +389,13 @@ class AdvancesDialog(ModalDialog):
                    for r in self.book.payroll if r.employee_id == self.emp.employee_id and not r.voided
                    and r.advance_repaid]
         self.tree.delete(*self.tree.get_children())
-        owed = Decimal("0")
+        owed = ZERO
         for d, _order, aid, what, amt in sorted(events, key=lambda e: (e[0], e[1])):
             owed += amt
             self.tree.insert("", "end", iid=aid or None, values=(f"{d:%m/%d/%Y}", what,
                                                                  fmt_money(amt) if amt > 0 else f"-{fmt_money(-amt)}",
-                                                                 fmt_money(max(owed, Decimal("0")))))
-        self.owed = max(owed, Decimal("0"))
+                                                                 fmt_money(max(owed, ZERO))))
+        self.owed = max(owed, ZERO)
         self.v_owed.set(f"Owes {fmt_money(self.owed)}")
 
     def add(self) -> None:
@@ -425,7 +426,7 @@ class AdvancesDialog(ModalDialog):
         if money.is_closed(self.book, next(a[1] for a in self._advances() if a[0] == aid)):
             messagebox.showwarning("Cash Advances", money.closed_message(self.book), parent=self)
             return
-        left = sum((a[2] for a in self._advances() if a[0] != aid), Decimal("0"))
+        left = sum((a[2] for a in self._advances() if a[0] != aid), ZERO)
         if left < advances.repaid(self.book, self.emp.employee_id):
             messagebox.showwarning("Cash Advances", "Part of that advance has already been paid back from checks, "
                                    "so it can't be removed.", parent=self)
@@ -881,7 +882,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         if new != cur:
             self.book.upsert_employee(new)
             if type_changed:
-                self.book.set_pay_rate(new.employee_id, Decimal("0"))
+                self.book.set_pay_rate(new.employee_id, ZERO)
             self.app.mark_dirty()
             self.app.refresh_employees()
         self.app.status(f"Saved {new.full_name}.")

@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .calc import ZERO
 from . import calc
 from . import expenses as expenses_mod
 from .models import Expense, Sale
@@ -24,7 +25,6 @@ from .models import Expense, Sale
 if TYPE_CHECKING:
     from .storage import TimecardBook
 
-ZERO = Decimal("0")
 PAID_BY = ("Card", "Cash", "Check", "Other")
 TAX_CATEGORY = "Sales tax"
 PERIODS = ("Month", "Quarter", "Year")

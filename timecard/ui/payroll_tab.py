@@ -8,6 +8,7 @@ from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
+from ..calc import ZERO
 from ..models import HoursSummary, PayrollRecord
 from .. import advances, calc, checks, money, repairs, vendor_payments
 from .common import (
@@ -259,14 +260,14 @@ class PayrollTab(PinLockable, ttk.Frame):
         return calc.compute_payroll(item["emp"], item["hours"], self.book.company, check_number=check_number,
                                     check_date=check_date, period_start=start, period_end=end,
                                     other_deductions=item["other"], memo=item["memo"],
-                                    advance_repaid=min(item.get("advance", Decimal("0")), owed),
-                                    book_hours=item.get("book_hours", Decimal("0")),
-                                    pto_hours=item.get("pto_hours", Decimal("0")))
+                                    advance_repaid=min(item.get("advance", ZERO), owed),
+                                    book_hours=item.get("book_hours", ZERO),
+                                    pto_hours=item.get("pto_hours", ZERO))
 
     def _plan_advance(self, item: dict, check_date: date) -> None:
         """Fill in the advance paid back: the person's per-check amount, but never more than they owe or than the
         check (e.g. 25.00 a check with 10.00 owed takes 10.00)."""
-        item["advance"] = Decimal("0")
+        item["advance"] = ZERO
         before = self._compute(item, 0, check_date)
         item["advance"] = advances.repayment_for(self.book, item["emp"], before.net_pay)
 
@@ -295,9 +296,9 @@ class PayrollTab(PinLockable, ttk.Frame):
             entries = self.book.entries_for(emp.employee_id, start, end)
             hours = calc.summarize_hours(entries, self.book.company, start, end)
             flat = calc.is_flat_rate(emp)   # paid book hours on repair orders (+ PTO at their own rate), not clock hours
-            book_hrs = repairs.book_hours(self.book, emp.employee_id, start, end) if flat else Decimal("0")
+            book_hrs = repairs.book_hours(self.book, emp.employee_id, start, end) if flat else ZERO
             pto_hrs = repairs.pto_hours(self.book, emp.employee_id, start, end) if flat and emp.pto_rate \
-                else Decimal("0")
+                else ZERO
             if flat and not (book_hrs or pto_hrs):
                 no_hours.append(emp)
                 continue
@@ -309,7 +310,7 @@ class PayrollTab(PinLockable, ttk.Frame):
                 continue
             memo0 = self.flat_memo(start, end, book_hrs, pto_hrs) if flat else \
                 self.default_memo(start, end, hours, is_salaried(emp))
-            other, memo, adv = keep.get(emp.employee_id, (Decimal("0"), memo0, None))
+            other, memo, adv = keep.get(emp.employee_id, (ZERO, memo0, None))
             item = dict(emp=emp, hours=hours, other=other, memo=memo, dup=emp.employee_id in already, advance=adv,
                         advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs)
             if adv is None:
@@ -352,7 +353,7 @@ class PayrollTab(PinLockable, ttk.Frame):
     def _render_preview(self) -> None:
         selected = self.tree.selection()   # kept across the rebuild: Record & Print Selected goes by it
         self.tree.delete(*self.tree.get_children())
-        tot_h = tot_ot = tot_amt = tot_adj = tot_adv = tot_net = Decimal("0")
+        tot_h = tot_ot = tot_amt = tot_adj = tot_adv = tot_net = ZERO
         for eid, item in sorted(self.preview.items(), key=lambda kv: kv[1]["emp"].display_name.lower()):
             r: PayrollRecord = item["record"]
             tot_h += r.regular_hours
@@ -420,7 +421,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         trial = dict(item, other=amt)
         rec = self._compute(trial, 0, cd)
         if rec.net_pay < 0 and rec.advance_repaid:   # take less of the advance back rather than refuse
-            trial["advance"] = max(rec.advance_repaid + rec.net_pay, Decimal("0"))
+            trial["advance"] = max(rec.advance_repaid + rec.net_pay, ZERO)
             rec = self._compute(trial, 0, cd)
         if rec.net_pay < 0:
             messagebox.showwarning("Adjustment", "That would make the check amount negative.", parent=self)
@@ -529,7 +530,7 @@ class PayrollTab(PinLockable, ttk.Frame):
                                  parent=self)
             return
         records = [self._compute(it, n, cd) for it, n in zip(items, numbers)]
-        total = sum((r.net_pay for r in records), Decimal("0"))
+        total = sum((r.net_pay for r in records), ZERO)
         if len(records) == 1:
             what = f"Record check #{numbers[0]} to {items[0]['emp'].full_name} for {fmt_money(total)}"
         else:

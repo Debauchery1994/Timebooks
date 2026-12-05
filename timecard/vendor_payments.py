@@ -15,14 +15,14 @@ from typing import TYPE_CHECKING
 
 from reportlab.lib.units import inch
 
+from .calc import ZERO
 from . import checks as ck
-from . import expenses, money
+from . import branding, expenses, money
 from .models import Expense, Vendor, VendorPayment
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
 
-ZERO = Decimal("0")
 CREATED = "*"   # marks, in VendorPayment.expense_ids, an expense made by the payment itself (removed if voided)
 
 
@@ -182,7 +182,7 @@ def _payee(book: "TimecardBook", p: VendorPayment) -> Vendor:
 def _draw_bills_stub(pg: "ck._Page", top: float, company, rec: _CheckStandIn, copy_label: str, logo: bytes) -> None:
     """Voucher stub for a vendor check: payee, check number and date, memo, and the bills it pays."""
     T = lambda d: top + d  # noqa: E731
-    ink, _tint = ck._brand(company)
+    ink, _tint = branding.pdf_colors(company)
     lw = ck._draw_logo(pg.c, logo, 0.5 * inch, pg.y(T(0.08)), 1.4 * inch, 0.45 * inch)
     nx = 0.5 + (lw / inch + 0.15 if lw else 0.0)
     pg.fit_text(nx, T(0.40), company.company_name or "", max(1.5, 6.6 - nx), "Helvetica-Bold", 11)

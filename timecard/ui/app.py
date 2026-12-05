@@ -14,10 +14,10 @@ import time as _time
 import traceback
 import webbrowser
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from ..calc import ZERO
 from ..models import Company
 from .. import (
     APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, security, timeclock,
@@ -1048,7 +1048,7 @@ class App(tk.Tk):
             # a salary per pay period was set for the old schedule; it has to be re-entered for the new one
             for e in book.employees.values():
                 if is_salaried(e) and calc.salary_is_per_period(e) and book.has_pay_rate(e.employee_id):
-                    book.set_pay_rate(e.employee_id, Decimal("0"))
+                    book.set_pay_rate(e.employee_id, ZERO)
                     cleared.append(e.full_name)
         try:
             book.save(path)

@@ -12,9 +12,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from .calc import CENT
 from .models import Expense
 
-CENT = Decimal("0.01")
 FIELDS = ("date", "description", "amount", "debit", "credit")
 _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%d-%b-%Y", "%b %d, %Y")
 _MONTH_DAY = re.compile(r"^(\d{1,2})/(\d{1,2})$")   # statements often print 10/03 with the year in the heading

@@ -10,6 +10,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from .calc import ZERO
 from . import expenses
 from .models import Expense
 from .receipts_ocr import ReceiptFields
@@ -98,8 +99,8 @@ def expense_from_receipt(fields: ReceiptFields, expense_id: str, existing: list[
     return Expense(
         expense_id=expense_id, expense_date=d, vendor=vendor,
         category=expenses.last_category_for(existing, vendor) if vendor else "",
-        amount=fields.total.value if isinstance(fields.total.value, Decimal) else Decimal("0"),
-        tax=fields.tax.value if isinstance(fields.tax.value, Decimal) else Decimal("0"),
+        amount=fields.total.value if isinstance(fields.total.value, Decimal) else ZERO,
+        tax=fields.tax.value if isinstance(fields.tax.value, Decimal) else ZERO,
         payment_method=method, memo=items[:200], status="Draft",
         created=datetime.now().isoformat(timespec="seconds"))
 
