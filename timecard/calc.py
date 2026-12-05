@@ -184,8 +184,11 @@ def day_hours(e: TimeEntry) -> Decimal:
 
 
 def leave_hours(e: TimeEntry) -> Decimal:
-    """PTO / Holiday / Sick hours on the day (0 for a worked day)."""
-    return entry_hours(e) if is_leave(e) else ZERO
+    """PTO / Holiday / Sick hours on the day (0 for a worked day): only the hours typed in (or filled in for PTO /
+    Holiday), never clock times left on the day (1.7: a Sick day with old punches mustn't pay them as sick hours)."""
+    if not is_leave(e) or e.salary_hours is None:
+        return ZERO
+    return _hours2(max(Decimal(str(e.salary_hours)), ZERO))
 
 
 def parse_hours(text: str) -> Decimal | None:
@@ -267,7 +270,7 @@ class PeriodLog:
         totals: dict[str, Decimal] = {}
         for e in self.entries:
             if is_leave(e):
-                totals[hours_type(e)] = totals.get(hours_type(e), ZERO) + entry_hours(e)
+                totals[hours_type(e)] = totals.get(hours_type(e), ZERO) + leave_hours(e)
         parts = [f"{t} {totals[t]:.2f}" for t in LEAVE_TYPES if t in totals]
         for kind in ZERO_TYPES:
             n = sum(1 for e in self.entries if hours_type(e) == kind)

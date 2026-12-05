@@ -1,6 +1,7 @@
 """Pay & Checks tab: calculate, record, print and void checks."""
 from __future__ import annotations
 
+import re
 import tkinter as tk
 from datetime import date
 from decimal import Decimal
@@ -21,6 +22,14 @@ from .vendor_checks_panel import VendorChecksPanel
 
 if TYPE_CHECKING:
     from .app import App
+
+
+_UNPAID_NOTE = re.compile(r" · unpaid leave \d+ days?$")
+
+
+def unpaid_note(days: int) -> str:
+    """The memo note for a salaried check with unpaid leave days (1.7)."""
+    return f" · unpaid leave {days} day{'s' if days != 1 else ''}"
 
 
 class PayrollTab(PinLockable, ttk.Frame):
@@ -320,8 +329,10 @@ class PayrollTab(PinLockable, ttk.Frame):
             memo0 = self.flat_memo(start, end, book_hrs, pto_hrs) if flat else \
                 self.default_memo(start, end, hours, is_salaried(emp))
             if unpaid[0]:
-                memo0 += f" · unpaid leave {unpaid[0]} day{'s' if unpaid[0] != 1 else ''}"
+                memo0 += unpaid_note(unpaid[0])
             other, memo, adv = keep.get(emp.employee_id, (ZERO, memo0, None))
+            if is_salaried(emp):   # a kept memo gets today's unpaid days, not the ones from the last Calculate
+                memo = _UNPAID_NOTE.sub("", memo) + (unpaid_note(unpaid[0]) if unpaid[0] else "")
             item = dict(emp=emp, hours=hours, other=other, memo=memo, dup=emp.employee_id in already, advance=adv,
                         advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs, unpaid=unpaid)
             if adv is None:

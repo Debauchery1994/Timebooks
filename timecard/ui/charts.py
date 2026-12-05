@@ -13,7 +13,7 @@ import tkinter as tk
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 
-from .common import F, P, _appearance, scaled
+from .common import F, P, scaled, theme_name
 
 # categorical slots 1-3 (blue, orange, aqua): the first three validate as a set in both modes
 SERIES_LIGHT = ("#2a78d6", "#eb6834", "#1baf7a")
@@ -21,7 +21,7 @@ SERIES_DARK = ("#3987e5", "#d95926", "#199e70")
 
 
 def series_colors() -> tuple[str, ...]:
-    return SERIES_LIGHT if _appearance["theme"] == "Light" else SERIES_DARK
+    return SERIES_LIGHT if theme_name() == "Light" else SERIES_DARK
 
 
 def nice_top(v: float, ticks: int = 4) -> float:
@@ -81,6 +81,10 @@ class _Chart(tk.Canvas):
 
     def _hover(self, event) -> None:  # pragma: no cover - overridden
         pass
+
+    def clear(self) -> None:
+        """Forget the figures (e.g. when the tab is locked by the PIN)."""
+        self.delete("all")
 
     def _unhover(self) -> None:
         self.delete("hover")

@@ -430,7 +430,8 @@ class TimeCardTab(PinLockable, ttk.Frame):
     @staticmethod
     def _hours_text(e: TimeEntry) -> str:
         """The day's hours; time off and closed days are labelled ('8.00 PTO', '0.00 Closed')."""
-        return fmt_hours(calc.entry_hours(e)) + ("" if calc.hours_type(e) == "Worked" else f" {calc.hours_type(e)}")
+        hrs = calc.leave_hours(e) if calc.is_leave(e) else calc.entry_hours(e)   # time off: typed hours only
+        return fmt_hours(hrs) + ("" if calc.hours_type(e) == "Worked" else f" {calc.hours_type(e)}")
 
     def _commit_salary_hours(self, row: _DayRow, w: tk.Entry) -> None:
         if not w.winfo_exists() or self.book is None:

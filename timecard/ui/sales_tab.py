@@ -36,6 +36,7 @@ class SaleDialog(ModalDialog):
         self.book, self.sale = book, sale
         self.from_receipt, self.private = from_receipt, private
         self.invoice_dir, self.source = invoice_dir, sale.source
+        self.read_pdfs: list[Path] = []   # invoice PDFs read into the form: the caller deletes them once it's closed
         super().__init__(master, "Save this sale?" if from_receipt else "Sale")
         if fill_from is not None:
             self.fill_from(fill_from)
@@ -118,8 +119,8 @@ class SaleDialog(ModalDialog):
             self.fill_from(Path(path))
 
     def fill_from(self, path: Path) -> None:
-        """Put the invoice's figures in the form (nothing is saved until Save), then delete the PDF if it's in the
-        invoice folder: the billing software can print it again if a copy is ever needed."""
+        """Put the invoice's figures in the form (nothing is saved until Save). The PDF is noted in read_pdfs; the
+        caller deletes it once the form is closed (never before: Save can still be refused)."""
         f = invoice_import.read_invoice(path)
         if f is None:
             self.v_filled.set(f"No invoice found in {path.name}. Type the figures in.")
@@ -133,8 +134,8 @@ class SaleDialog(ModalDialog):
             self.vars[key].set(f"{val:.2f}")
         self.w["paid"].set(s.paid_by)
         self.source = s.source
-        gone = " (the PDF is deleted)" if invoice_import.discard(path, self.invoice_dir) else ""
-        self.v_filled.set(f"Filled from {path.name}{gone}. Check it, then save." + (
+        self.read_pdfs.append(path)
+        self.v_filled.set(f"Filled from {path.name}. Check it, then save." + (
             "" if f.adds_up else " Its figures don't add up to the invoice total: check them."))
 
     def _values(self) -> tuple[Decimal, Decimal | None, Decimal]:
@@ -370,12 +371,14 @@ class SalesTab(PinLockable, ttk.Frame):
         if self.book is None or self.locked:
             return
         d = sales.default_sale_date(self.book.company.year)
-        r = SaleDialog(self, self.book, Sale(sales.next_sale_id(self.book.sales), d),
-                       invoice_dir=self.app.settings.invoice_dir).show()
+        dlg = SaleDialog(self, self.book, Sale(sales.next_sale_id(self.book.sales), d),
+                         invoice_dir=self.app.settings.invoice_dir)
+        r = dlg.show()
         if r is not None:
             self.book.sales.append(r)
             sales.ensure_tax_category(self.book)
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
+        self._discard_pdfs(dlg)
 
     def receipt_settings(self) -> None:
         if self.locked:
@@ -415,13 +418,23 @@ class SalesTab(PinLockable, ttk.Frame):
                 "Workbook) and add it on the Sales tab with New Sale.", parent=top)
             return
         folder = self.app.settings.invoice_dir
-        r = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
-                       private=self.locked, invoice_dir=folder, fill_from=self._fresh_invoice(folder)).show()
-        if r is None or self.book is not book:   # skipped, or the workbook was closed meanwhile
+        dlg = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
+                         private=self.locked, invoice_dir=folder, fill_from=self._fresh_invoice(folder))
+        r = dlg.show()
+        if self.book is not book:   # the workbook was closed meanwhile: nothing saved, keep the PDF
             return
-        book.sales.append(r)
-        sales.ensure_tax_category(book)
-        self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
+        if r is not None:
+            book.sales.append(r)
+            sales.ensure_tax_category(book)
+            self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
+        self._discard_pdfs(dlg)
+
+    def _discard_pdfs(self, dlg: SaleDialog) -> None:
+        """Delete the invoice PDFs the form was filled from, now it's closed: saved (the figures are in the workbook)
+        or skipped (not a sale). Owner's decision: no copies kept; the billing software prints them again. Only PDFs
+        in the invoice folder are deleted."""
+        for path in dlg.read_pdfs:
+            invoice_import.discard(path, dlg.invoice_dir)
 
     def _fresh_invoice(self, folder: str) -> Path | None:
         """The invoice PDF saved in the last few minutes, if there is one and it hasn't filled a pop-up already

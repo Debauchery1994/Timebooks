@@ -29,6 +29,17 @@ class DayTypeTests(unittest.TestCase):
             self.assertFalse(calc.is_leave(e))
             self.assertFalse(calc.is_closed(e))
 
+    def test_time_off_counts_only_typed_hours(self):
+        # a Sick day with clock times left on it pays nothing unless hours are typed in (1.7)
+        e = TimeEntry(MON, "E1", in1=time(8), out1=time(16), hours_type="Sick")
+        self.assertEqual((calc.leave_hours(e), calc.day_hours(e)), (D("0"), D("0")))
+        e.salary_hours = D("4")
+        self.assertEqual(calc.leave_hours(e), D("4.00"))
+        c = Company(year=2026, sick_paid=True)
+        h = calc.summarize_hours([TimeEntry(MON, "E1", in1=time(8), out1=time(16), hours_type="Sick")], c, MON,
+                                 MON + timedelta(days=6))
+        self.assertEqual((h.regular, h.paid_leave), (D("0"), D("0")))
+
     def test_they_round_trip_through_the_workbook(self):
         with tempfile.TemporaryDirectory() as d:
             b = TimecardBook.new(Company(year=2026))

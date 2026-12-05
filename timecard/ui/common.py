@@ -772,6 +772,11 @@ def fit_tabs(nb: ttk.Notebook) -> None:
             return
 
 
+def theme_name() -> str:
+    """The theme in use: "Light", "Dark" or "High Contrast"."""
+    return _appearance["theme"]
+
+
 def side_panel(master, title: str, padding: int = 12) -> ttk.LabelFrame:
     """The form beside a tab's list (Employees, Vendors): packed on the right of what's already packed, and
     scrollable, so every field and button can be reached at any text size. Put the form's widgets in the frame

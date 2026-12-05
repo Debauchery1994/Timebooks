@@ -275,4 +275,6 @@ When you add a shared helper, add it to this list in the same change.
 | 1.7 | At large text the Employees form's lower buttons were off the screen with no way to scroll | 4.3 every field reachable at 200% text; `side_panel` |
 | 1.7 | At 200% text on a laptop screen: the Time Card grid, the Pay & Checks record buttons, Employees / Sales bar buttons and every tab name were cut off | 4.3 `scroll_page`, `FlowFrame` bars, `fit_tabs` |
 | 1.7 | `int(canvas.cget("width"))` raised ValueError: the width was "10c" | 4.3 use `winfo_*` for sizes |
+| 1.7 | The invoice PDF was deleted as soon as it filled the form, before Save could still be refused or skipped | 4.1 delete / move files only after the dialog has closed and its result is saved |
+| 1.7 | A Sick day with clock times left on it would have paid them as sick hours | time off counts only the hours typed in (`calc.leave_hours`) |
 | 1.7 | With Sales locked, the pop-up's "receipt #N is already recorded" question told whether a number was in the locked tab | 4.2 an add-only path's messages mustn't confirm or echo locked data |

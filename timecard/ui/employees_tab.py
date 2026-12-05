@@ -645,7 +645,8 @@ class EmployeesTab(PinLockable, ttk.Frame):
 
     def _restore_form(self, state: tuple) -> None:
         """Put back what was typed before a lock, over the saved record of the person it was typed for."""
-        eid, first, last, address1, address2, basis, pay_type, active, notes, w9, w9_date, hired, pto_hours,             full_week = state
+        (eid, first, last, address1, address2, basis, pay_type, active, notes, w9, w9_date, hired, pto_hours,
+         full_week) = state
         if eid is not None:
             # the form only: selecting their row in the list would load the saved record over the typing
             self._show(self.book.employees[eid])

@@ -137,6 +137,8 @@ class DashboardTab(PinLockable, ttk.Frame):
         self.people_tree.delete(*self.people_tree.get_children())
         for v in self.v_tile.values():
             v.set("")
+        self.chart.set_data([], lambda i: [])
+        self.people_chart.set_data([], lambda i: [])
 
     def refresh(self) -> None:
         if self.book is None or self.locked:
