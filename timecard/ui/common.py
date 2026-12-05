@@ -7,6 +7,7 @@ import logging
 import logging.handlers
 import os
 import re
+import sys
 import tkinter as tk
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -517,6 +518,21 @@ def open_file(path: Path) -> None:
         os.startfile(str(path))  # type: ignore[attr-defined]
     except (OSError, AttributeError) as exc:
         messagebox.showwarning(APP_NAME, f"The file was created but could not be opened:\n{path}\n\n{exc}")
+
+
+def app_busy(root: tk.Misc) -> bool:
+    """True while the app is waiting on the user: one of our dialogs holds the grab, or a Windows dialog
+    (messagebox, Open / Save As) has disabled the main window. Tk timers keep running under Windows dialogs and
+    they take no grab, so grab_current() alone isn't enough. Check this before popping up anything unasked."""
+    if root.grab_current() is not None:
+        return True
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            return not ctypes.windll.user32.IsWindowEnabled(int(root.winfo_toplevel().wm_frame(), 16))
+        except (tk.TclError, ValueError, OSError):
+            return False
+    return False
 
 
 # --------------------------------------------------------------------------- settings

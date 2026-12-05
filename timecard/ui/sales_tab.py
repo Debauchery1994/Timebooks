@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..calc import ZERO
-from .. import calc, money, sales
+from .. import calc, money, receipt_watch, sales
 from ..models import Sale
 from .common import MONTH_NAMES, ModalDialog, fmt_money, open_file, parse_date, parse_money, style_tree
 from .pin import PinLockable
@@ -19,11 +19,27 @@ if TYPE_CHECKING:
 
 
 class SaleDialog(ModalDialog):
-    """Add or change one customer receipt. result = the Sale (built in apply)."""
+    """Add or change one customer receipt. result = the Sale (built in apply).
 
-    def __init__(self, master, book, sale: Sale):
+    from_receipt: opened by the receipt pop-up (a receipt was just printed): titled "Save this sale?", with Save /
+    Skip, and kept above the browser it was printed from. private: the Sales tab is locked by the PIN, so the dialog
+    can add this sale but shows nothing about the others (no customer list, no details of a matching receipt)."""
+
+    def __init__(self, master, book, sale: Sale, from_receipt: bool = False, private: bool = False):
         self.book, self.sale = book, sale
-        super().__init__(master, "Sale")
+        self.from_receipt, self.private = from_receipt, private
+        super().__init__(master, "Save this sale?" if from_receipt else "Sale")
+        if from_receipt:
+            self.attributes("-topmost", True)
+            self.lift()
+            self.focus_force()
+            (self.initial_focus or self).focus_set()
+
+    def buttons(self, frame) -> None:
+        if not self.from_receipt:
+            return super().buttons(frame)
+        ttk.Button(frame, text="Skip", command=self.cancel).pack(side="right")
+        ttk.Button(frame, text="Save", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
 
     def body(self, f):
         s = self.sale
@@ -43,7 +59,8 @@ class SaleDialog(ModalDialog):
         self.w["date"].insert(0, s.sale_date.isoformat())
         self.w["number"] = row("Receipt / invoice #", ttk.Entry(f, width=14))
         self.w["number"].insert(0, s.number)
-        self.w["customer"] = row("Customer", ttk.Combobox(f, values=sales.customers(self.book), width=34))
+        self.w["customer"] = row("Customer", ttk.Combobox(
+            f, values=[] if self.private else sales.customers(self.book), width=34))
         self.w["customer"].set(s.customer)
         new = not (s.amount or s.sales_tax)
         self.v_total = tk.StringVar()
@@ -60,8 +77,11 @@ class SaleDialog(ModalDialog):
         self.w["paid"].set(s.paid_by if s.paid_by in sales.PAID_BY else "Card")
         self.w["memo"] = row("Note", ttk.Entry(f, width=36))
         self.w["memo"].insert(0, s.memo)
-        ttk.Label(f, text="Copy the figures from the customer's receipt. For a day's or month's total, put it in the "
-                  "note (e.g. \"March total\").", style="Muted.TLabel", wraplength=420).grid(
+        hint = ("A receipt was just printed. Copy its figures here and Save, or Skip if it isn't a sale (a copy, "
+                "a quote). Put the vehicle in the note if you like." if self.from_receipt else
+                "Copy the figures from the customer's receipt. For a day's or month's total, put it in the note "
+                "(e.g. \"March total\").")
+        ttk.Label(f, text=hint, style="Muted.TLabel", wraplength=420).grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self._show_total()
         return self.w["number"] if new else self.w["amount"]
@@ -105,9 +125,10 @@ class SaleDialog(ModalDialog):
             messagebox.showwarning("Sale", money.closed_message(self.book), parent=self)
             return False
         twin = sales.same_number(self.book.sales, number, but=self.sale.sale_id)
+        seen = ("" if twin is None or self.private
+                else f" ({twin.sale_date:%m/%d/%Y}, {twin.customer}, {fmt_money(twin.total)})")
         if twin is not None and not messagebox.askyesno(
-                "Sale", f"Receipt #{number} is already recorded ({twin.sale_date:%m/%d/%Y}, {twin.customer}, "
-                f"{fmt_money(twin.total)}). Record it again anyway?", parent=self):
+                "Sale", f"Receipt #{number} is already recorded{seen}. Record it again anyway?", parent=self):
             return False
         self.result = Sale(self.sale.sale_id, d, number, self.w["customer"].get().strip(), calc.money(amount),
                            calc.money(taxable), calc.money(tax), self.w["paid"].get() or "Card",
@@ -154,6 +175,37 @@ class TaxReportDialog(ModalDialog):
         return True
 
 
+class ReceiptPopupDialog(ModalDialog):
+    """On / off and the printer for the receipt pop-up (this PC's settings). result = (on, printer)."""
+
+    def __init__(self, master, on: bool, printer: str):
+        self.on, self.printer = on, printer
+        super().__init__(master, "Receipt Pop-up")
+
+    def body(self, f):
+        self.v_on = tk.BooleanVar(value=self.on)
+        ttk.Checkbutton(f, text="Ask \"Save this sale?\" when a receipt is printed", variable=self.v_on).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(f, text="Receipt printer").grid(row=1, column=0, sticky="w", pady=(10, 2), padx=(0, 10))
+        names = receipt_watch.printers()
+        self.cb = ttk.Combobox(f, values=names, width=40)
+        self.cb.set(self.printer or next((n for n in names if "receipt" in n.lower()), ""))
+        self.cb.grid(row=1, column=1, sticky="w", pady=(10, 2))
+        ttk.Label(f, text="Only jobs on this printer bring up the pop-up, so use the printer (or the printer "
+                  "setting) that prints receipts, not the one for checks. TimeBooks must be open with this year's "
+                  "workbook. It's a setting for this PC.", style="Muted.TLabel", wraplength=440).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        return self.cb
+
+    def apply(self) -> bool:
+        printer = self.cb.get().strip()
+        if self.v_on.get() and not printer:
+            messagebox.showwarning("Receipt Pop-up", "Pick the receipt printer.", parent=self)
+            return False
+        self.result = (bool(self.v_on.get()), printer)
+        return True
+
+
 class SalesTab(PinLockable, ttk.Frame):
     pin_key = "sales"
     pin_what = "Sales"
@@ -181,6 +233,8 @@ class SalesTab(PinLockable, ttk.Frame):
         ttk.Entry(bar, textvariable=self.v_find, width=20).pack(side="left")
         self.v_find.trace_add("write", lambda *_: self.refresh())
         ttk.Button(bar, text="Sales Tax Report…", command=self.tax_report).pack(side="right")
+        if receipt_watch.available():
+            ttk.Button(bar, text="Receipt Pop-up…", command=self.receipt_settings).pack(side="right", padx=(0, 6))
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLS], show="headings", selectmode="browse")
         for c, h, w, a in self.COLS:
             self.tree.heading(c, text=h)
@@ -242,6 +296,45 @@ class SalesTab(PinLockable, ttk.Frame):
             self.book.sales.append(r)
             sales.ensure_tax_category(self.book)
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
+
+    def receipt_settings(self) -> None:
+        if self.locked:
+            return
+        st = self.app.settings.data
+        r = ReceiptPopupDialog(self, bool(st.get("receipt_popup")), st.get("receipt_printer") or "").show()
+        if r is None:
+            return
+        st["receipt_popup"], st["receipt_printer"] = r
+        self.app.settings.save()
+        self.app.start_receipt_watch()
+        self.app.status(f"Receipt pop-up on: printing to {r[1]} asks \"Save this sale?\"." if r[0]
+                        else "Receipt pop-up off.")
+
+    def receipt_printed(self) -> None:
+        """A receipt was printed: ask whether to save it as a sale (today's date). It's add-only, so it works when
+        the tab is locked too, without showing anything about other sales."""
+        book = self.book
+        if book is None or not book.company.use_sales:
+            return
+        today = date.today()
+        top = self.app
+        if top.state() == "iconic":
+            top.deiconify()
+        if today.year != book.company.year:   # e.g. January with last year's workbook still open: say so out loud
+            top.lift()
+            top.focus_force()
+            messagebox.showwarning(
+                "Save this sale?", f"A receipt was just printed, but the open workbook is for {book.company.year}, "
+                f"so it can't be saved as a sale.\n\nOpen the {today.year} workbook (File > Open or New Year "
+                "Workbook) and add it on the Sales tab with New Sale.", parent=top)
+            return
+        r = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
+                       private=self.locked).show()
+        if r is None or self.book is not book:   # skipped, or the workbook was closed meanwhile
+            return
+        book.sales.append(r)
+        sales.ensure_tax_category(book)
+        self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
 
     def edit(self) -> None:
         s = self._selected() if self.book is not None and not self.locked else None

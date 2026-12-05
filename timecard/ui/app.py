@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -20,14 +21,14 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ..calc import ZERO
 from ..models import Company
 from .. import (
-    APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, security, timeclock,
-    updates,
+    APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, receipt_watch,
+    security, timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
     AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS, F, GRIDCRAFT_EXE, LOG_PATH, OLD_OUTPUT_DIR_NAME, OUTPUT_DIR_NAME, P,
     SETTINGS_DIR, Settings, TEXT_SCALES, THEMES, THEME_NAMES, _appearance, _apply_brand_palette, _brand,
-    apply_appearance, apply_tk_colors,
+    app_busy, apply_appearance, apply_tk_colors,
     documents_dir, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
     setup_logging, tag_role,
 )
@@ -136,6 +137,12 @@ class App(tk.Tk):
         self._snapshot_taken = False      # copy of the file as opened, made before the first autosave
         if getattr(sys, "frozen", False):   # only the installed/portable app checks; not tests or source runs
             self.after(4000, self._startup_update_check)
+        # the receipt pop-up: a background watcher on the receipt printer hands printed jobs to Tk through a queue
+        self._receipt_watch: receipt_watch.PrinterWatch | None = None
+        self._receipt_jobs: queue.Queue = queue.Queue()
+        self._receipt_job: str | None = None
+        self._receipt_pending = 0
+        self.start_receipt_watch()
 
         if load_last:
             self.after(50, self._open_last)
@@ -1349,6 +1356,56 @@ class App(tk.Tk):
         log.info("Starting update to %s; closing.", info.version)
         self._close()
 
+    # ----- receipt pop-up (Sales tab > Receipt Pop-up…)
+    def start_receipt_watch(self) -> None:
+        """(Re)start watching the receipt printer per this PC's settings; stop when it's off. Receipts noticed by a
+        watcher that's being replaced are dropped with it: they belong to the old setting."""
+        if self._receipt_watch is not None:
+            self._receipt_watch.stop()
+            self._receipt_watch = None
+        self._receipt_jobs = queue.Queue()   # a stopped watcher still holding the old queue can't reach the new one
+        self._receipt_pending = 0
+        printer = self.settings.data.get("receipt_printer") or ""
+        if not (self.settings.data.get("receipt_popup") and printer and receipt_watch.available()):
+            return
+        # a job arrives as a PrintJob, a printer that can't be watched (or stopped) as its message (str)
+        self._receipt_watch = receipt_watch.PrinterWatch(printer, self._receipt_jobs.put, self._receipt_jobs.put)
+        self._receipt_watch.start()
+        if self._receipt_job is None:
+            self._receipt_job = self.after(300, self._receipt_poll)
+
+    def _receipt_poll(self) -> None:
+        """Runs on Tk's thread: take what the watcher saw and, while the app isn't waiting on the user for something
+        else, ask about one receipt at a time. Always reschedules itself while there's a watcher or a receipt left,
+        whatever a pop-up does."""
+        self._receipt_job = None
+        try:
+            while True:
+                try:
+                    item = self._receipt_jobs.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(item, str):   # the printer can't be watched (any more)
+                    self._receipt_watch = None
+                    self.status(f"Receipt pop-up: {item} Check Sales > Receipt Pop-up.", error=True)
+                elif self.book is not None and self.book.company.use_sales:
+                    self._receipt_pending += 1
+            if self._receipt_pending and not app_busy(self):
+                self._receipt_pending -= 1
+                self.sales_tab.receipt_printed()
+        except tk.TclError:   # the app is closing
+            return
+        except Exception:  # noqa: BLE001 - one bad pop-up must not end the pop-up for the rest of the day
+            log.exception("Receipt pop-up failed")
+            self.status("Receipt pop-up: something went wrong; see the log. The next receipt will ask again.",
+                        error=True)
+        finally:
+            if self._receipt_job is None and (self._receipt_watch is not None or self._receipt_pending):
+                try:
+                    self._receipt_job = self.after(300, self._receipt_poll)
+                except tk.TclError:
+                    pass
+
     def exit(self) -> None:
         if not self.confirm_discard():
             return
@@ -1356,6 +1413,9 @@ class App(tk.Tk):
 
     def _close(self) -> None:
         """Remember the window state and close (the caller has already dealt with unsaved changes)."""
+        if self._receipt_watch is not None:
+            self._receipt_watch.stop()
+            self._receipt_watch = None
         if self.clock is not None:
             self.clock.stop()
             self.clock = None
