@@ -35,6 +35,19 @@ def _book() -> TimecardBook:
 
 
 class SalesTests(unittest.TestCase):
+    def test_card_total(self):
+        self.assertEqual(sales.card_total(D("371.25"), 3.0), D("382.39"))    # 382.3875, rounded half up
+        self.assertEqual(sales.card_total(D("100"), 3), D("103.00"))
+        self.assertEqual(sales.card_total(D("100"), 0), D("100.00"))
+        self.assertEqual(sales.card_total(D("0.50"), 3.0), D("0.52"))        # 0.515 rounds up
+
+    def test_card_fee_setting_round_trips_and_defaults_to_3(self):
+        self.assertEqual(Company().card_fee_percent, 3.0)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "b.xlsx"
+            TimecardBook.new(Company(year=2026, card_fee_percent=3.5)).save(path)
+            self.assertEqual(TimecardBook.load(path).company.card_fee_percent, 3.5)
+
     def test_default_sale_date(self):
         self.assertEqual(sales.default_sale_date(2026, date(2026, 5, 3)), date(2026, 5, 3))
         self.assertEqual(sales.default_sale_date(2025, date(2026, 1, 2)), date(2025, 12, 31))

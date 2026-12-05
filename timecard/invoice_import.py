@@ -1,0 +1,245 @@
+"""Fill a sale from the billing software's invoice PDF (1.7, option 2 of the receipt pop-up).
+
+The shop's invoices come from its repair-shop software (ALLDATA Manage Online) and open as a PDF in Edge. Saved as a
+PDF (into the invoice folder, Downloads by default), its text gives everything the Sale form needs, so the receipt
+pop-up opens already filled and staff only check it and press Save.
+
+What's read, by its printed label (the layout of the 2026 invoices: "Invoice I005101", "Date: 11-9-2026",
+"R/O: J003514", "Richard Berry (BER007)", "2009 Ford Focus SE", "Labor / Parts / Hazmat* / Supplies* / Taxes",
+"Invoice Total", and the PAYMENTS table):
+
+  * the sale before tax = Invoice Total - Taxes (labor, parts and shop fees together)
+  * the taxed part is whichever of labor / parts / both / everything gives the printed tax at the sales tax rate in
+    Company Settings (the shop taxes labor only, which this finds by itself); left to the form's default otherwise
+  * paid by: the PAYMENTS table's method (cash, check, any card = Card; something else or a mix = Other)
+  * the date is the payment date (cash basis), else the invoice date
+  * the vehicle (and VIN, when printed) and the R/O number go in the note
+  * the PDF is deleted from the invoice folder once read (owner, 2026-12-04): the sale is in the workbook, and the
+    billing software can print the invoice again if a copy is ever needed
+
+The text inside a PDF isn't always in reading order, so each figure is found by its label whether the amount is on
+the same line, the next line, or in a column of amounts after a column of labels. Nothing here is trusted blindly:
+the figures must add up to the Invoice Total, and the form is always shown for a person to check.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from .calc import ZERO
+from . import calc, receipts_ocr, repairs
+from .models import Company, Sale
+
+log = logging.getLogger(__name__)
+RECENT_SECONDS = 10 * 60   # a PDF saved this recently is taken to be the receipt just printed
+
+_AMOUNT = r"\$?\s*(-?[\d,]+\.\d{2})"
+_DATE = r"(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})"
+# printed label -> field; the order matters only for reading the label column
+LABELS = {"labor": "labor", "parts": "parts", "hazmat": "hazmat", "supplies": "supplies", "taxes": "tax",
+          "tax": "tax", "invoice total": "total", "payment total": "paid", "balance due": "balance"}
+_LABEL_LINE = re.compile(r"^\s*(" + "|".join(sorted(map(re.escape, LABELS), key=len, reverse=True)) +
+                         r")\s*\*?\s*:?\s*(?:" + _AMOUNT + r")?\s*$", re.I)
+_AMOUNT_LINE = re.compile(r"^\s*" + _AMOUNT + r"\s*$")
+CARD_WORDS = ("card", "credit", "debit", "visa", "mastercard", "master card", "mc", "amex", "american express",
+              "discover")
+
+
+@dataclass
+class InvoiceFields:
+    number: str = ""               # "I005101"
+    ro: str = ""                   # "J003514"
+    invoice_date: date | None = None
+    customer: str = ""
+    vehicle: str = ""
+    vin: str = ""
+    amounts: dict[str, Decimal] = field(default_factory=dict)   # labor, parts, hazmat, supplies, tax, total, ...
+    paid_date: date | None = None
+    methods: list[str] = field(default_factory=list)            # as printed, one per payment row
+    source: str = ""               # the PDF's file name
+
+    def get(self, key: str) -> Decimal:
+        return self.amounts.get(key, ZERO)
+
+    @property
+    def total(self) -> Decimal:
+        if "total" in self.amounts:
+            return self.amounts["total"]
+        return sum((self.get(k) for k in ("labor", "parts", "hazmat", "supplies", "tax")), ZERO)
+
+    @property
+    def adds_up(self) -> bool:
+        """Labor + parts + fees + tax = Invoice Total (when the invoice shows the parts)."""
+        parts = [k for k in ("labor", "parts", "hazmat", "supplies", "tax") if k in self.amounts]
+        return not parts or "total" not in self.amounts or \
+            sum((self.amounts[k] for k in parts), ZERO) == self.amounts["total"]
+
+    @property
+    def found(self) -> bool:
+        """Enough was read to be worth filling the form: an invoice total (or its parts)."""
+        return "total" in self.amounts or "labor" in self.amounts or "parts" in self.amounts
+
+
+def _money(text: str) -> Decimal | None:
+    try:
+        return calc.money(Decimal(text.replace(",", "")))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _date(m: re.Match | None) -> date | None:
+    if m is None:
+        return None
+    mo, d, y = (int(g) for g in m.groups()[:3])
+    y = y + 2000 if y < 100 else y
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        return None
+
+
+def _amounts(lines: list[str]) -> dict[str, Decimal]:
+    """Label -> amount, wherever the amount sits (same line, next line, or a column of amounts after a column of
+    labels). The last one found wins, as the totals come after the line items."""
+    out: dict[str, Decimal] = {}
+    i = 0
+    while i < len(lines):
+        m = _LABEL_LINE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        if m.group(2):                                   # "Labor 337.50"
+            out[LABELS[m.group(1).lower()]] = _money(m.group(2))
+            i += 1
+            continue
+        run = []                                         # "Labor" "Parts" ... then "337.50" "0.00" ...
+        j = i
+        while j < len(lines) and (lm := _LABEL_LINE.match(lines[j])) and not lm.group(2):
+            run.append(LABELS[lm.group(1).lower()])
+            j += 1
+        vals = []
+        while j < len(lines) and len(vals) < len(run) and (am := _AMOUNT_LINE.match(lines[j])):
+            vals.append(_money(am.group(1)))
+            j += 1
+        for key, v in zip(run, vals):
+            out[key] = v
+        i = max(j, i + 1)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def parse_invoice(lines: list[str]) -> InvoiceFields:
+    """Read the invoice's fields from its text lines (see the module docstring for the layout)."""
+    lines = [ln.strip() for ln in lines if ln and ln.strip()]
+    text = "\n".join(lines)
+    f = InvoiceFields()
+    if m := re.search(r"\bInvoice\s*(?:#|No\.?|Number)?\s*:?\s*([A-Z]{0,3}\d{3,})\b", text, re.I):
+        f.number = m.group(1).upper()
+    if m := re.search(r"\bR\s*/\s*O\s*(?:#|No\.?)?\s*:?\s*([A-Z]{0,3}\d{3,})\b", text, re.I):
+        f.ro = m.group(1).upper()
+    f.invoice_date = _date(re.search(r"\bDate\s*:\s*" + _DATE, text, re.I))
+    if m := re.search(r"(?m)^([A-Za-z][A-Za-z .,'&-]*?)\s*\(([A-Z]{2,6}\d{2,})\)", text):
+        f.customer = " ".join(m.group(1).split())
+    for ln in lines:
+        if m := re.match(r"^((?:19|20)\d{2}\s+[A-Za-z][^\n]*?)\s*(?:License Plate\b.*|VIN\b.*|Miles\b.*)?$", ln):
+            f.vehicle = " ".join(m.group(1).split())
+            break
+    if m := re.search(r"\bVIN\s*:?\s*([A-HJ-NPR-Z0-9]{17})\b", text, re.I):
+        f.vin = m.group(1).upper()
+    f.amounts = _amounts(lines)
+    # payments: after the PAYMENTS heading, a date then the method ("11-09-2026 Check" or on separate lines)
+    start = next((i for i, ln in enumerate(lines) if ln.strip().upper() == "PAYMENTS"), None)
+    if start is not None:
+        rest = "\n".join(lines[start + 1:])
+        rest = re.split(r"\n(?:Payment Total|Balance Due|AUTHORIZATION)\b", rest, maxsplit=1, flags=re.I)[0]
+        for m in re.finditer(_DATE + r"\s+([A-Za-z][A-Za-z ]*?)(?=\s+(?:\S*\d|Paid\b)|\s*$|\n)", rest, re.M):
+            f.paid_date = f.paid_date or _date(m)
+            f.methods.append(" ".join(m.group(4).split()))
+    return f
+
+
+def paid_by(methods: list[str]) -> str:
+    """The Sale's "Paid by" for the printed payment methods."""
+    kinds = set()
+    for meth in methods:
+        w = meth.strip().lower()
+        if w.startswith("cash"):
+            kinds.add("Cash")
+        elif w.startswith(("check", "cheque")):
+            kinds.add("Check")
+        elif any(w == c or w.startswith(c + " ") for c in CARD_WORDS):
+            kinds.add("Card")
+        else:
+            kinds.add("Other")
+    return kinds.pop() if len(kinds) == 1 else "Other"
+
+
+def taxed_part(f: InvoiceFields, company: Company) -> Decimal | None:
+    """The part of the sale that was taxed: first by Company Settings (rate, and tax on parts / labor), else the
+    first of labor / parts / both / everything that gives exactly the printed tax at that rate. None = can't say."""
+    tax = f.get("tax")
+    if tax == ZERO:
+        return ZERO
+    rate = Decimal(str(company.sales_tax_rate or 0))
+    if rate <= 0:
+        return None
+    labor, parts = f.get("labor"), f.get("parts")
+    before_tax = f.total - tax
+    usual = (parts if company.tax_parts else ZERO) + (labor if company.tax_labor else ZERO)
+    for base in (usual, labor, parts, labor + parts, before_tax):
+        if base > 0 and repairs.tax_on(rate, base, ZERO, False, True) == tax and base <= before_tax:
+            return base
+    return None
+
+
+def to_sale(f: InvoiceFields, sale_id: str, company: Company, today: date | None = None) -> Sale:
+    """A Sale filled from the invoice, for the form to show (it is checked and saved by a person)."""
+    tax = f.get("tax")
+    amount = calc.money(f.total - tax)
+    taxed = taxed_part(f, company)
+    if taxed is None:   # the form's default: all of it when there's tax
+        taxed = amount if tax > 0 else ZERO
+    note = ", ".join(x for x in (f.vehicle, f"VIN {f.vin}" if f.vin else "", f"R/O {f.ro}" if f.ro else "") if x)
+    return Sale(sale_id, f.paid_date or f.invoice_date or today or date.today(), f.number, f.customer, amount,
+                taxed, tax, paid_by(f.methods) if f.methods else "Card", note, f.source)
+
+
+def read_invoice(path: str | os.PathLike) -> InvoiceFields | None:
+    """The invoice fields in a PDF that has its own text; None when it has none or isn't an invoice."""
+    lines = receipts_ocr.pdf_text_lines(path)
+    if not lines:
+        return None
+    f = parse_invoice(lines)
+    f.source = Path(path).name
+    return f if f.found else None
+
+
+def discard(path: str | os.PathLike, folder: str | os.PathLike) -> bool:
+    """Delete an invoice PDF once it has been read, if it's in the invoice folder (owner's decision: the figures are
+    in the workbook, and the billing software can always print the invoice again, so copies aren't kept). A PDF
+    picked from anywhere else is left alone. True when it was deleted."""
+    p = Path(path)
+    try:
+        if not folder or p.resolve().parent != Path(folder).resolve():
+            return False
+        p.unlink()
+        return True
+    except OSError:
+        log.warning("Could not delete the invoice PDF %s", p, exc_info=True)
+        return False
+
+
+def newest_pdf(folder: str | os.PathLike, within: float = RECENT_SECONDS, now: float | None = None) -> Path | None:
+    """The PDF most recently saved in `folder` in the last `within` seconds, or None."""
+    now = time.time() if now is None else now
+    try:
+        pdfs = [(p.stat().st_mtime, p) for p in Path(folder).iterdir() if p.suffix.lower() == ".pdf" and p.is_file()]
+    except OSError:
+        return None
+    recent = [(t, p) for t, p in pdfs if now - t <= within]
+    return max(recent)[1] if recent else None

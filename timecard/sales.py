@@ -43,6 +43,12 @@ def default_sale_date(year: int, today: date | None = None) -> date:
     return today if today.year == year else date(year, 12, 31)
 
 
+def card_total(total: Decimal, percent: float | Decimal) -> Decimal:
+    """What the customer pays by card: the total plus the card fee, to the cent (1.7). Shown on "Save this sale?" so
+    nobody has to work it out; the fee is never recorded (it isn't the shop's money)."""
+    return calc.money(total * (1 + Decimal(str(percent or 0)) / 100))
+
+
 def same_number(items: list[Sale], number: str, but: str = "") -> Sale | None:
     """The sale already recorded with this receipt number (not counting sale `but`), or None."""
     key = number.strip().lower()

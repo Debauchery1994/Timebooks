@@ -13,7 +13,7 @@ from .. import money
 from .. import vendor_payments as vp
 from .. import vendors
 from ..models import Account, Vendor
-from .common import ModalDialog, fmt_money, log, parse_date, parse_money, style_tree
+from .common import ModalDialog, fmt_money, log, parse_date, parse_money, side_panel, style_tree
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -326,8 +326,7 @@ class VendorsTab(PinLockable, ttk.Frame):
         self.v_show_old = tk.BooleanVar(value=False)
         ttk.Checkbutton(left, text="Show vendors no longer used", variable=self.v_show_old,
                         command=self.refresh).pack(anchor="w", pady=(4, 0))
-        form = ttk.LabelFrame(f, text="Vendor", padding=10)
-        form.pack(side="left", fill="y", padx=(12, 0))
+        form = side_panel(f, "Vendor", padding=10)
         self.v = {k: tk.StringVar() for k in ("name", "address1", "address2", "phone", "email", "cat", "notes")}
         self.v_1099, self.v_w9 = tk.BooleanVar(), tk.BooleanVar()
         r = 0

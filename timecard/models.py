@@ -103,11 +103,13 @@ class Company:
     use_jobs: bool = False
     lock_jobs: bool = False
     sales_tax_rate: float = 0.0
+    card_fee_percent: float = 3.0   # shown on "Save this sale?" as the card total; never recorded (1.7)
     tax_parts: bool = True
     tax_labor: bool = False
     # Sales (1.6): the customer receipts from the shop's billing software and the sales tax report (Sales tab).
     use_sales: bool = False
     lock_sales: bool = False
+    lock_dashboard: bool = True   # revenue and profit (1.7): locked unless the owner unticks it
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -138,6 +140,7 @@ class Employee:
     advance_per_check: Decimal = ZERO   # taken off each paycheck until cash advances are paid back (1.5)
     hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
     pto_allowance_hours: Decimal = ZERO  # PTO hours this person is given a year; 0 = they don't get PTO
+    full_week_hours: Decimal = Decimal("36")   # hours worked that make a full week (Dashboard, 1.7)
     # Flat rate only: the negotiated hourly rate PTO is paid at (0 = PTO unpaid). Never shown, like pay_rate.
     pto_rate: Decimal = ZERO
     # W-9 details and contact (1.6). The tax ID itself is only ever stored encrypted (taxid.py): tin_enc, plus its
@@ -178,7 +181,8 @@ class TimeEntry:
     # hours (filled from Company Settings when the type is chosen). PTO / Holiday / Sick hours are time off, not
     # hours worked; a Closed day (business closed) is 0 hours. An hourly person's worked hours are always punches.
     salary_hours: Decimal | None = None
-    hours_type: str = "Worked"   # Worked | PTO | Holiday | Sick | Closed
+    hours_type: str = "Worked"   # calc.HOURS_TYPES: Worked | PTO | Holiday | Sick | Closed | Unpaid leave |
+    #                              No call no show (the last three are 0-hour days)
     # A third In/Out pair for extra breaks (1.3.2); last, so existing positional use keeps working.
     in3: time | None = None
     out3: time | None = None

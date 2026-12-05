@@ -1074,15 +1074,15 @@ def render_timecard(employee: Employee, entries: list[TimeEntry], start: date, e
             note = e.notes
             if calc.is_leave(e):
                 note = f"{calc.hours_type(e)} {calc.leave_hours(e):.2f} h" + (f"; {e.notes}" if e.notes else "")
-            elif calc.is_closed(e):
-                note = "Closed" + (f"; {e.notes}" if e.notes else "")
+            elif calc.is_zero_day(e):
+                note = calc.hours_type(e) + (f"; {e.notes}" if e.notes else "")
             elif e.salary_hours is not None:
                 note = "Hours entered" + (f"; {e.notes}" if e.notes else "")
             row = [d.strftime("%a %m/%d/%Y"), calc.format_time(e.in1), calc.format_time(e.out1),
                    calc.format_time(e.in2), calc.format_time(e.out2),
                    calc.format_time(e.in3), calc.format_time(e.out3),
                    str(e.lunch_deduct_min) if e.lunch_deduct_min else "",
-                   _hours(hrs) if (hrs or e.in1 or e.out1 or e.salary_hours is not None or calc.is_closed(e)) else "",
+                   _hours(hrs) if (hrs or e.in1 or e.out1 or e.salary_hours is not None or calc.is_zero_day(e)) else "",
                    Paragraph(_esc(note), notes_style) if note else ""]
         else:
             row = [d.strftime("%a %m/%d/%Y"), "", "", "", "", "", "", "", "", ""]

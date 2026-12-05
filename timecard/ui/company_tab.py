@@ -35,6 +35,7 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Company", "address2", "City, State ZIP", "str", None),
         ("Company", "phone", "Phone", "str", None),
         ("Company", "sales_tax_rate", "Usual sales tax (%)", "float", None),
+        ("Company", "card_fee_percent", "Card fee shown (%)", "float", None),
         ("Company", "tax_parts", "Usually taxed", "bool", "Parts"),
         ("Company", "tax_labor", "", "bool", "Labor (new repair orders start with these; each sale can differ)"),
         ("Bank", "bank_name", "Bank name", "str", None),
@@ -58,7 +59,6 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Pay", "clock_port", "Clock-in port", "int", None),
         ("Time off", "pto_hours", "PTO day (hours)", "float", None),
         ("Time off", "holiday_hours", "Holiday (hours)", "float", None),
-        ("Time off", "sick_hours", "Sick day (hours)", "float", None),
         ("Time off", "pto_paid", "PTO", "bool", "Pay hourly people for PTO hours"),
         ("Time off", "holiday_paid", "Holiday", "bool", "Pay hourly people for holiday hours"),
         ("Time off", "sick_paid", "Sick", "bool", "Pay hourly people for sick hours"),
@@ -93,6 +93,7 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Locked by PIN", "lock_accounts", "Accounts", "bool", "Lock the Accounts tab"),
         ("Locked by PIN", "lock_jobs", "Repair Orders", "bool", "Lock the Repair Orders tab"),
         ("Locked by PIN", "lock_sales", "Sales", "bool", "Lock the Sales tab"),
+        ("Locked by PIN", "lock_dashboard", "Dashboard", "bool", "Lock the Dashboard tab (revenue and profit)"),
         ("Advanced", "federal_withholding_pct", "Federal withholding %", "float", None),
         ("Advanced", "state_withholding_pct", "State withholding %", "float", None),
         ("Advanced", "social_security_pct", "Social Security %", "float", None),
@@ -545,10 +546,12 @@ class CompanyTab(PinLockable, ttk.Frame):
             errors.append("Clock-in port must be between 1024 and 65535.")
         if not 0 <= changes.get("sales_tax_rate", 0) <= 20:
             errors.append("Sales tax rate must be between 0 and 20%.")
+        if not 0 <= changes.get("card_fee_percent", 0) <= 10:
+            errors.append("Card fee must be between 0 and 10% (0 = don't show a card total).")
         if not 0 <= changes.get("mileage_rate", 0.7) <= 5:
             errors.append("Mileage rate must be between $0 and $5 a mile.")
-        if not all(0 <= changes.get(k, 8) <= 24 for k in ("pto_hours", "holiday_hours", "sick_hours")):
-            errors.append("PTO, Holiday and Sick day hours must be between 0 and 24.")
+        if not all(0 <= changes.get(k, 8) <= 24 for k in ("pto_hours", "holiday_hours")):
+            errors.append("PTO and Holiday hours must be between 0 and 24.")
         if changes.get("overtime_enabled"):
             if changes.get("overtime_multiplier", 1) < 1:
                 errors.append("Overtime multiplier must be at least 1.")

@@ -13,7 +13,7 @@ from ..models import HoursSummary, PayrollRecord
 from .. import advances, calc, checks, money, repairs, vendor_payments
 from .common import (
     FlowFrame, THREE_UP_LAYOUTS, _has_pay_hours, fmt_hours, fmt_money, fmt_period, is_salaried, open_file, parse_date,
-    parse_money, period_index_for, style_tree,
+    parse_money, period_index_for, scroll_page, style_tree,
 )
 from .dialogs import AlreadyPaidDialog
 from .pin import PinLockable
@@ -43,8 +43,9 @@ class PayrollTab(PinLockable, ttk.Frame):
         # tab's PIN lock (they're inside it).
         self.views = ttk.Notebook(self)
         self.views.pack(fill="both", expand=True)
-        pp = ttk.Frame(self.views, padding=4)
-        self.views.add(pp, text="  Payroll  ")
+        page = ttk.Frame(self.views, padding=4)
+        self.views.add(page, text="  Payroll  ")
+        pp = scroll_page(page)   # at large text on a small screen the buttons and recorded checks were out of reach
         self.vendor_panel = VendorChecksPanel(self.views, app)
         self.views.add(self.vendor_panel, text="  Vendor Checks  ")
         self.views.hide(self.vendor_panel)
@@ -78,18 +79,19 @@ class PayrollTab(PinLockable, ttk.Frame):
         ttk.Label(pp, textvariable=self.v_note, style="Muted.TLabel", wraplength=900,
                   justify="left").pack(anchor="w", pady=(4, 0))
 
-        btns = ttk.Frame(pp, padding=(0, 8))
+        self.btn_flow = btns = FlowFrame(pp, gap=8, padding=(0, 8))   # wraps at large text instead of cutting off
         btns.pack(fill="x")
-        self.btn_record = ttk.Button(btns, text="Record Pay & Print Checks", style="Accent.TButton",
+        b1, b2, b3 = btns.group(), btns.group(), btns.group()
+        self.btn_record = ttk.Button(b1, text="Record Pay & Print Checks", style="Accent.TButton",
                                      command=self.record_and_print)
         self.btn_record.pack(side="left")
-        ttk.Button(btns, text="Record & Print Selected", command=self.record_selected).pack(side="left", padx=(6, 0))
-        self.btn_reprint = ttk.Button(btns, text="Reprint Checks", command=self.reprint)
-        self.btn_reprint.pack(side="left", padx=6)
-        ttk.Button(btns, text="Print Register", command=self.print_register).pack(side="left")
-        ttk.Button(btns, text="Void Check…", command=self.void_check).pack(side="left", padx=6)
-        self.btn_align = ttk.Button(btns, text="Print Alignment Test", command=self.alignment_test)
-        self.btn_align.pack(side="right")
+        ttk.Button(b1, text="Record & Print Selected", command=self.record_selected).pack(side="left", padx=(6, 0))
+        self.btn_reprint = ttk.Button(b2, text="Reprint Checks", command=self.reprint)
+        self.btn_reprint.pack(side="left")
+        ttk.Button(b2, text="Print Register", command=self.print_register).pack(side="left", padx=6)
+        ttk.Button(b2, text="Void Check…", command=self.void_check).pack(side="left")
+        self.btn_align = ttk.Button(b3, text="Print Alignment Test", command=self.alignment_test)
+        self.btn_align.pack(side="left")
 
         ttk.Label(pp, text="Checks recorded for this period", style="Section.TLabel").pack(anchor="w", pady=(6, 4))
         rcols = ("no", "date", "emp", "hours", "amount", "net", "void")
@@ -124,6 +126,7 @@ class PayrollTab(PinLockable, ttk.Frame):
                                   else "Record Pay & Print Checks")
         self.btn_reprint.configure(text="Print Checks-to-Write List" if hand else "Reprint Checks")
         self.btn_align.configure(state="disabled" if hand else "normal")
+        self.btn_flow.relayout()   # the labels' widths changed
 
     def _apply_columns(self) -> None:
         self._apply_layout()
@@ -262,7 +265,7 @@ class PayrollTab(PinLockable, ttk.Frame):
                                     other_deductions=item["other"], memo=item["memo"],
                                     advance_repaid=min(item.get("advance", ZERO), owed),
                                     book_hours=item.get("book_hours", ZERO),
-                                    pto_hours=item.get("pto_hours", ZERO))
+                                    pto_hours=item.get("pto_hours", ZERO), unpaid_days=item.get("unpaid", (0, 0)))
 
     def _plan_advance(self, item: dict, check_date: date) -> None:
         """Fill in the advance paid back: the person's per-check amount, but never more than they owe or than the
@@ -289,7 +292,7 @@ class PayrollTab(PinLockable, ttk.Frame):
         self.preview.clear()
         self.preview_period = p
         already = {r.employee_id for r in self.book.records_for_period(start, end) if not r.voided}
-        no_rate, dups, no_hours = [], [], []
+        no_rate, dups, no_hours, on_leave = [], [], [], []
         for emp in self.book.active_employees():
             if calc.is_owner(emp):   # owners take draws: no payroll checks
                 continue
@@ -308,11 +311,19 @@ class PayrollTab(PinLockable, ttk.Frame):
             if not self.book.has_pay_rate(emp.employee_id):
                 no_rate.append(emp.full_name)
                 continue
+            unpaid = (0, 0)
+            if is_salaried(emp):   # each Mon-Fri day of unpaid leave takes its share off the salary
+                unpaid = calc.unpaid_salary_days(entries, start, end)
+                if unpaid[0] and unpaid[0] == unpaid[1]:
+                    on_leave.append(emp.full_name)
+                    continue
             memo0 = self.flat_memo(start, end, book_hrs, pto_hrs) if flat else \
                 self.default_memo(start, end, hours, is_salaried(emp))
+            if unpaid[0]:
+                memo0 += f" · unpaid leave {unpaid[0]} day{'s' if unpaid[0] != 1 else ''}"
             other, memo, adv = keep.get(emp.employee_id, (ZERO, memo0, None))
             item = dict(emp=emp, hours=hours, other=other, memo=memo, dup=emp.employee_id in already, advance=adv,
-                        advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs)
+                        advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs, unpaid=unpaid)
             if adv is None:
                 self._plan_advance(item, cd)
             item["record"] = self._compute(item, 0, cd)
@@ -336,6 +347,8 @@ class PayrollTab(PinLockable, ttk.Frame):
             notes.append("Already paid for this period (shown in orange): " + ", ".join(dups) + ".")
         if no_rate:
             notes.append("Excluded - no pay rate on file: " + ", ".join(no_rate) + ".")
+        if on_leave:
+            notes.append("No check - unpaid leave every working day of this period: " + ", ".join(on_leave) + ".")
         c = self.book.company
         if any((c.federal_withholding_pct, c.state_withholding_pct, c.social_security_pct, c.medicare_pct)):
             notes.append("Note: withholding % values under Company Settings > Advanced are not zero and are "

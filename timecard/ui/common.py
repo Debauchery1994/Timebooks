@@ -89,6 +89,7 @@ _appearance = {"theme": "Light", "scale": 100}
 # role -> (base size in points, weight, slant, underline)
 FONT_ROLES: dict[str, tuple] = {
     "base": (10, "normal", "roman", 0), "bold": (10, "bold", "roman", 0), "italic": (10, "normal", "italic", 0),
+    "tab": (10, "normal", "roman", 0),   # tab names; fit_tabs makes it smaller when they don't all fit
     "small": (9, "normal", "roman", 0), "small_bold": (9, "bold", "roman", 0),
     "small_italic": (9, "normal", "italic", 0), "tiny": (8, "normal", "roman", 0),
     "section": (11, "bold", "roman", 0), "big": (16, "bold", "roman", 0), "title": (15, "bold", "roman", 0),
@@ -195,7 +196,7 @@ def _configure_styles(root: tk.Misc) -> None:
     style.configure("TFrame", background=bg)
     style.configure("TLabel", background=bg, foreground=fg)
     style.configure("TLabelframe.Label", font=F("bold"), background=bg, foreground=fg)
-    style.configure("TNotebook.Tab", padding=(scaled(10), scaled(5)), font=F("base"))
+    style.configure("TNotebook.Tab", padding=(scaled(10), scaled(5)), font=F("tab"))
     style.configure("Treeview", rowheight=F("base").metrics("linespace") + scaled(8), font=F("base"),
                     background=P["field_bg"], fieldbackground=P["field_bg"], foreground=P["field_fg"])
     style.map("Treeview", background=[("selected", P["select_bg"])], foreground=[("selected", P["select_fg"])])
@@ -584,6 +585,15 @@ class Settings:
     def backup_dir(self, path) -> None:
         self.data["backup_dir"] = paths.store_path(path) if path else ""
 
+    @property
+    def invoice_dir(self) -> str:
+        """Where invoice PDFs are saved for the receipt pop-up (default: Downloads, where Edge saves them)."""
+        return paths.resolve_path(self.data.get("invoice_dir") or "") or str(paths.downloads_dir())
+
+    @invoice_dir.setter
+    def invoice_dir(self, path) -> None:
+        self.data["invoice_dir"] = paths.store_path(path) if path else ""
+
     def add_recent(self, path: Path) -> None:
         p = str(Path(path))
         r = [x for x in self.recent if os.path.normcase(x) != os.path.normcase(p)]
@@ -651,10 +661,16 @@ def relayout_flows() -> None:
 
 
 class ScrollFrame(ttk.Frame):
-    """Scrollable frame (vertical, plus horizontal when the content is wider); put children in .inner."""
+    """Scrollable frame (vertical, plus horizontal when the content is wider); put children in .inner.
 
-    def __init__(self, master, **kw):
+    fit_width: for a side panel (see side_panel): the frame is as wide as its content, and the vertical scrollbar
+    shows only when the content is taller than the window (large text, small screens).
+    fill_height: for a whole page (see scroll_page): the content fills the window's height when it fits (so lists
+    packed with expand=True still grow), and scrolls when it doesn't."""
+
+    def __init__(self, master, fit_width: bool = False, fill_height: bool = False, **kw):
         super().__init__(master, **kw)
+        self.fit_width, self.fill_height = fit_width, fill_height
         self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=P["bg"])
         self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.hsb = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
@@ -671,9 +687,27 @@ class ScrollFrame(ttk.Frame):
     def _fit(self) -> None:
         """Inner frame fills the canvas width, but may be wider (then a horizontal scrollbar appears)."""
         try:
+            if self.fit_width:
+                need_w, need_h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
+                if self.canvas.winfo_reqwidth() != need_w:   # cget("width") can be "10c", not pixels
+                    self.canvas.configure(width=need_w)
+                if need_h > self.canvas.winfo_height() > 1:
+                    self.vsb.grid()
+                else:
+                    self.vsb.grid_remove()
+                    self.canvas.yview_moveto(0)
             want = max(self.canvas.winfo_width(), self.inner.winfo_reqwidth())
             self.canvas.itemconfigure(self._win, width=want)
-            self.canvas.configure(scrollregion=(0, 0, want, max(self.inner.winfo_reqheight(), 1)))
+            high = max(self.inner.winfo_reqheight(), 1)
+            if self.fill_height:
+                high = max(high, self.canvas.winfo_height())
+                self.canvas.itemconfigure(self._win, height=high)
+                if self.inner.winfo_reqheight() > self.canvas.winfo_height() > 1:
+                    self.vsb.grid()
+                else:
+                    self.vsb.grid_remove()
+                    self.canvas.yview_moveto(0)
+            self.canvas.configure(scrollregion=(0, 0, want, high))
         except tk.TclError:
             pass
 
@@ -708,6 +742,48 @@ class ScrollFrame(ttk.Frame):
 
     def scroll_top(self) -> None:
         self.canvas.yview_moveto(0)
+
+
+def scroll_page(master, **pack) -> ttk.Frame:
+    """A page that fills `master` and scrolls when its content doesn't fit (large text on a small screen), so nothing
+    on it is ever out of reach. Put the page's widgets in the frame returned."""
+    sf = ScrollFrame(master, fill_height=True)
+    sf.pack(fill="both", expand=True, **pack)
+    return sf.inner
+
+
+def fit_tabs(nb: ttk.Notebook) -> None:
+    """Make the tab names' font as large as the text size asks, but small enough that every tab of `nb` fits its
+    width (at large text the names were cut off: "Time C", "Employ"). Call it when the notebook is resized, its
+    tabs change, or the text size changes; the tab font is shared, so it's fitted to the app's main tabs."""
+    try:
+        width = nb.winfo_width()
+        texts = [nb.tab(t, "text") for t in nb.tabs() if nb.tab(t, "state") != "hidden"]
+    except tk.TclError:
+        return
+    if width <= 1 or not texts:
+        return
+    font, full = F("tab"), F("base").cget("size")
+    pad = 2 * scaled(10) + 4   # the tab's padding (TNotebook.Tab) and border, measured on Windows
+    room = width - 2 * 8 - 4   # the notebook's own padding (App: padding=8) and a little to spare
+    for size in range(full, 6, -1):
+        font.configure(size=size)
+        if sum(font.measure(t) + pad for t in texts) <= room:
+            return
+
+
+def side_panel(master, title: str, padding: int = 12) -> ttk.LabelFrame:
+    """The form beside a tab's list (Employees, Vendors): packed on the right of what's already packed, and
+    scrollable, so every field and button can be reached at any text size. Put the form's widgets in the frame
+    returned."""
+    sf = ScrollFrame(master, fit_width=True)
+    # packed ahead of the list, so on a narrow window or at large text the list gives up room, not the form (or its
+    # scrollbar, which would otherwise be the part cut off)
+    first = master.pack_slaves()[:1]
+    sf.pack(side="right", fill="y", padx=(12, 0), **({"before": first[0]} if first else {}))
+    form = ttk.LabelFrame(sf.inner, text=title, padding=padding)
+    form.pack(fill="both", expand=True)
+    return form
 
 
 class ModalDialog(tk.Toplevel):

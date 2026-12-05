@@ -5,13 +5,14 @@ from __future__ import annotations
 import tkinter as tk
 from datetime import date
 from decimal import Decimal
-from tkinter import messagebox, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..calc import ZERO
-from .. import calc, money, receipt_watch, sales
+from .. import calc, invoice_import, money, receipt_watch, sales
 from ..models import Sale
-from .common import MONTH_NAMES, ModalDialog, fmt_money, open_file, parse_date, parse_money, style_tree
+from .common import F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, style_tree
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -24,12 +25,20 @@ class SaleDialog(ModalDialog):
     from_receipt: opened by the receipt pop-up (a receipt was just printed): titled "Save this sale?", with Save /
     Skip, and kept above the browser it was printed from. private: the Sales tab is locked by the PIN, so the dialog
     can add this sale but shows nothing about the others (no customer list, and no "already recorded" question,
-    which would tell whether a receipt number is in the locked tab)."""
+    which would tell whether a receipt number is in the locked tab).
 
-    def __init__(self, master, book, sale: Sale, from_receipt: bool = False, private: bool = False):
+    invoice_dir: where invoice PDFs are saved; a new sale gets a "Fill from invoice PDF…" button that starts there.
+    fill_from: an invoice PDF to fill the form from as it opens (the pop-up's just-saved invoice). Filling only
+    sets the fields: a person checks them and saves."""
+
+    def __init__(self, master, book, sale: Sale, from_receipt: bool = False, private: bool = False,
+                 invoice_dir: str = "", fill_from: Path | None = None):
         self.book, self.sale = book, sale
         self.from_receipt, self.private = from_receipt, private
+        self.invoice_dir, self.source = invoice_dir, sale.source
         super().__init__(master, "Save this sale?" if from_receipt else "Sale")
+        if fill_from is not None:
+            self.fill_from(fill_from)
         if from_receipt:
             self.attributes("-topmost", True)
             self.lift()
@@ -46,6 +55,21 @@ class SaleDialog(ModalDialog):
         s = self.sale
         self.w: dict = {}
         r = 0
+        self.v_filled = tk.StringVar()
+        self.v_card = tk.StringVar()
+        self.card_fee = self.book.company.card_fee_percent if self.from_receipt else 0
+        if self.card_fee:   # big, so it can be read out (or turned toward the customer) before they pay
+            ttk.Label(f, textvariable=self.v_card, font=F("big")).grid(row=r, column=0, columnspan=3, sticky="w")
+            ttk.Label(f, text=f"Paying by credit card? That's the total plus the {self.card_fee:g}% card fee. "
+                      "Debit cards: no fee.",
+                      style="Muted.TLabel").grid(row=r + 1, column=0, columnspan=3, sticky="w", pady=(0, 8))
+            r += 2
+        if self.invoice_dir:
+            ttk.Button(f, text="Fill from invoice PDF…", command=self.pick_invoice).grid(
+                row=r, column=0, sticky="w", pady=(0, 2))
+            ttk.Label(f, textvariable=self.v_filled, style="Muted.TLabel", wraplength=330).grid(
+                row=r, column=1, columnspan=2, sticky="w", padx=(0, 0), pady=(0, 2))
+            r += 1
 
         def row(label, widget, hint=""):
             nonlocal r
@@ -78,14 +102,40 @@ class SaleDialog(ModalDialog):
         self.w["paid"].set(s.paid_by if s.paid_by in sales.PAID_BY else "Card")
         self.w["memo"] = row("Note", ttk.Entry(f, width=36))
         self.w["memo"].insert(0, s.memo)
-        hint = ("A receipt was just printed. Copy its figures here and Save, or Skip if it isn't a sale (a copy, "
-                "a quote). Put the vehicle in the note if you like." if self.from_receipt else
+        hint = ("A receipt was just printed. Check the figures (or fill them from the invoice PDF) and Save, or "
+                "Skip if it isn't a sale (a copy, a quote)." if self.from_receipt else
                 "Copy the figures from the customer's receipt. For a day's or month's total, put it in the note "
                 "(e.g. \"March total\").")
         ttk.Label(f, text=hint, style="Muted.TLabel", wraplength=420).grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self._show_total()
         return self.w["number"] if new else self.w["amount"]
+
+    def pick_invoice(self) -> None:
+        path = filedialog.askopenfilename(parent=self, title="Invoice PDF", initialdir=self.invoice_dir or None,
+                                          filetypes=[("PDF", "*.pdf"), ("All files", "*.*")])
+        if path:
+            self.fill_from(Path(path))
+
+    def fill_from(self, path: Path) -> None:
+        """Put the invoice's figures in the form (nothing is saved until Save), then delete the PDF if it's in the
+        invoice folder: the billing software can print it again if a copy is ever needed."""
+        f = invoice_import.read_invoice(path)
+        if f is None:
+            self.v_filled.set(f"No invoice found in {path.name}. Type the figures in.")
+            return
+        s = invoice_import.to_sale(f, self.sale.sale_id, self.book.company)
+        for key, val in (("date", s.sale_date.isoformat()), ("number", s.number), ("memo", s.memo)):
+            self.w[key].delete(0, "end")
+            self.w[key].insert(0, val)
+        self.w["customer"].set(s.customer)
+        for key, val in (("amount", s.amount), ("taxable", s.taxable), ("tax", s.sales_tax)):
+            self.vars[key].set(f"{val:.2f}")
+        self.w["paid"].set(s.paid_by)
+        self.source = s.source
+        gone = " (the PDF is deleted)" if invoice_import.discard(path, self.invoice_dir) else ""
+        self.v_filled.set(f"Filled from {path.name}{gone}. Check it, then save." + (
+            "" if f.adds_up else " Its figures don't add up to the invoice total: check them."))
 
     def _values(self) -> tuple[Decimal, Decimal | None, Decimal]:
         amount = parse_money(self.w["amount"].get() or "0")
@@ -98,10 +148,15 @@ class SaleDialog(ModalDialog):
             amount, taxable, tax = self._values()
         except ValueError:
             self.v_total.set("")
+            if self.card_fee:
+                self.v_card.set("Credit card total: (check the amounts)")
             return
         taxed = sales.taxable_or_default(amount, tax, taxable)
         rate = f"  (tax = {tax * 100 / taxed:.2f}% of the taxed part)" if taxed > 0 and tax > 0 else ""
         self.v_total.set(f"Customer paid {fmt_money(amount + tax)}{rate}")
+        if self.card_fee:
+            self.v_card.set(f"Credit card total: {fmt_money(sales.card_total(amount + tax, self.card_fee))}"
+                            if amount + tax > 0 else "Credit card total: (enter the sale)")
 
     def apply(self) -> bool:
         try:
@@ -134,7 +189,7 @@ class SaleDialog(ModalDialog):
             return False
         self.result = Sale(self.sale.sale_id, d, number, self.w["customer"].get().strip(), calc.money(amount),
                            calc.money(taxable), calc.money(tax), self.w["paid"].get() or "Card",
-                           self.w["memo"].get().strip(), self.sale.source)
+                           self.w["memo"].get().strip(), self.source)
         return True
 
 
@@ -178,10 +233,11 @@ class TaxReportDialog(ModalDialog):
 
 
 class ReceiptPopupDialog(ModalDialog):
-    """On / off and the printer for the receipt pop-up (this PC's settings). result = (on, printer)."""
+    """On / off, the printer, and the invoice PDF folder for the receipt pop-up (this PC's settings).
+    result = (on, printer, invoice folder)."""
 
-    def __init__(self, master, on: bool, printer: str):
-        self.on, self.printer = on, printer
+    def __init__(self, master, on: bool, printer: str, invoice_dir: str):
+        self.on, self.printer, self.invoice_dir = on, printer, invoice_dir
         super().__init__(master, "Receipt Pop-up")
 
     def body(self, f):
@@ -193,18 +249,35 @@ class ReceiptPopupDialog(ModalDialog):
         self.cb = ttk.Combobox(f, values=names, width=40)
         self.cb.set(self.printer or next((n for n in names if "receipt" in n.lower()), ""))
         self.cb.grid(row=1, column=1, sticky="w", pady=(10, 2))
+        ttk.Label(f, text="Invoice PDFs").grid(row=2, column=0, sticky="w", pady=2, padx=(0, 10))
+        box = ttk.Frame(f)
+        box.grid(row=2, column=1, sticky="w", pady=2)
+        self.v_dir = tk.StringVar(value=self.invoice_dir)
+        ttk.Entry(box, textvariable=self.v_dir, width=32).pack(side="left")
+        ttk.Button(box, text="Browse…", command=self._browse).pack(side="left", padx=(6, 0))
         ttk.Label(f, text="Only jobs on this printer bring up the pop-up, so use the printer (or the printer "
-                  "setting) that prints receipts, not the one for checks. TimeBooks must be open with this year's "
-                  "workbook. It's a setting for this PC.", style="Muted.TLabel", wraplength=440).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+                  "setting) that prints receipts, not the one for checks. Save the invoice as a PDF into the "
+                  "invoice folder before printing it, and the pop-up fills itself in from it and deletes the PDF "
+                  "(print it again from the billing software if you ever need a copy). TimeBooks must be "
+                  "open with this year's workbook. These are settings for this PC.", style="Muted.TLabel",
+                  wraplength=440).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         return self.cb
+
+    def _browse(self) -> None:
+        d = filedialog.askdirectory(parent=self, title="Invoice PDFs", initialdir=self.v_dir.get() or None)
+        if d:
+            self.v_dir.set(d)
 
     def apply(self) -> bool:
         printer = self.cb.get().strip()
         if self.v_on.get() and not printer:
             messagebox.showwarning("Receipt Pop-up", "Pick the receipt printer.", parent=self)
             return False
-        self.result = (bool(self.v_on.get()), printer)
+        folder = self.v_dir.get().strip()
+        if folder and not Path(folder).is_dir():
+            messagebox.showwarning("Receipt Pop-up", f"There's no folder {folder}.", parent=self)
+            return False
+        self.result = (bool(self.v_on.get()), printer, folder)
         return True
 
 
@@ -220,23 +293,28 @@ class SalesTab(PinLockable, ttk.Frame):
     def __init__(self, master, app: "App"):
         super().__init__(master, padding=12)
         self.app = app
-        bar = ttk.Frame(self)
+        self._used_invoices: set[tuple[str, float]] = set()   # invoice PDFs that already filled a pop-up
+        bar = FlowFrame(self, gap=12)   # wraps at large text instead of cutting buttons off
         bar.pack(fill="x")
-        ttk.Button(bar, text="New Sale…", style="Accent.TButton", command=self.add).pack(side="left")
-        ttk.Button(bar, text="Edit…", command=self.edit).pack(side="left", padx=6)
-        ttk.Button(bar, text="Delete", command=self.delete).pack(side="left")
-        ttk.Label(bar, text="Month").pack(side="left", padx=(18, 4))
-        self.cb_month = ttk.Combobox(bar, values=["All months"] + list(MONTH_NAMES), state="readonly", width=12)
+        g = bar.group()
+        ttk.Button(g, text="New Sale…", style="Accent.TButton", command=self.add).pack(side="left")
+        ttk.Button(g, text="Edit…", command=self.edit).pack(side="left", padx=6)
+        ttk.Button(g, text="Delete", command=self.delete).pack(side="left")
+        g = bar.group()
+        ttk.Label(g, text="Month").pack(side="left", padx=(6, 4))
+        self.cb_month = ttk.Combobox(g, values=["All months"] + list(MONTH_NAMES), state="readonly", width=12)
         self.cb_month.current(0)
         self.cb_month.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         self.cb_month.pack(side="left")
-        ttk.Label(bar, text="Customer / receipt #").pack(side="left", padx=(12, 4))
+        g = bar.group()
+        ttk.Label(g, text="Customer / receipt #").pack(side="left", padx=(0, 4))
         self.v_find = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.v_find, width=20).pack(side="left")
+        ttk.Entry(g, textvariable=self.v_find, width=20).pack(side="left")
         self.v_find.trace_add("write", lambda *_: self.refresh())
-        ttk.Button(bar, text="Sales Tax Report…", command=self.tax_report).pack(side="right")
+        g = bar.group()
+        ttk.Button(g, text="Sales Tax Report…", command=self.tax_report).pack(side="left")
         if receipt_watch.available():
-            ttk.Button(bar, text="Receipt Pop-up…", command=self.receipt_settings).pack(side="right", padx=(0, 6))
+            ttk.Button(g, text="Receipt Pop-up…", command=self.receipt_settings).pack(side="left", padx=(6, 0))
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLS], show="headings", selectmode="browse")
         for c, h, w, a in self.COLS:
             self.tree.heading(c, text=h)
@@ -292,7 +370,8 @@ class SalesTab(PinLockable, ttk.Frame):
         if self.book is None or self.locked:
             return
         d = sales.default_sale_date(self.book.company.year)
-        r = SaleDialog(self, self.book, Sale(sales.next_sale_id(self.book.sales), d)).show()
+        r = SaleDialog(self, self.book, Sale(sales.next_sale_id(self.book.sales), d),
+                       invoice_dir=self.app.settings.invoice_dir).show()
         if r is not None:
             self.book.sales.append(r)
             sales.ensure_tax_category(self.book)
@@ -301,12 +380,14 @@ class SalesTab(PinLockable, ttk.Frame):
     def receipt_settings(self) -> None:
         if self.locked:
             return
-        st = self.app.settings.data
-        r = ReceiptPopupDialog(self, bool(st.get("receipt_popup")), st.get("receipt_printer") or "").show()
+        settings = self.app.settings
+        st = settings.data
+        r = ReceiptPopupDialog(self, bool(st.get("receipt_popup")), st.get("receipt_printer") or "",
+                               settings.invoice_dir).show()
         if r is None:
             return
-        st["receipt_popup"], st["receipt_printer"] = r
-        self.app.settings.save()
+        st["receipt_popup"], st["receipt_printer"], settings.invoice_dir = r
+        settings.save()
         self.app.start_receipt_watch()
         self.app.status(f"Receipt pop-up on: printing to {r[1]} asks \"Save this sale?\"." if r[0]
                         else "Receipt pop-up off.")
@@ -333,13 +414,29 @@ class SalesTab(PinLockable, ttk.Frame):
                 f"so it can't be saved as a sale.\n\nOpen the {today.year} workbook (File > Open or New Year "
                 "Workbook) and add it on the Sales tab with New Sale.", parent=top)
             return
+        folder = self.app.settings.invoice_dir
         r = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
-                       private=self.locked).show()
+                       private=self.locked, invoice_dir=folder, fill_from=self._fresh_invoice(folder)).show()
         if r is None or self.book is not book:   # skipped, or the workbook was closed meanwhile
             return
         book.sales.append(r)
         sales.ensure_tax_category(book)
         self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
+
+    def _fresh_invoice(self, folder: str) -> Path | None:
+        """The invoice PDF saved in the last few minutes, if there is one and it hasn't filled a pop-up already
+        (printing twice mustn't fill both from one file)."""
+        path = invoice_import.newest_pdf(folder)
+        if path is None:
+            return None
+        try:
+            key = (str(path), path.stat().st_mtime)
+        except OSError:
+            return None
+        if key in self._used_invoices or invoice_import.read_invoice(path) is None:
+            return None
+        self._used_invoices.add(key)
+        return path
 
     def edit(self) -> None:
         s = self._selected() if self.book is not None and not self.locked else None

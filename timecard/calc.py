@@ -105,8 +105,16 @@ def pair_hours(t_in: time | None, t_out: time | None) -> Decimal:
     return _hours2(Decimal(_pair_seconds(t_in, t_out)) / 3600)
 
 
-HOURS_TYPES = ("Worked", "PTO", "Holiday", "Sick", "Closed")
+UNPAID_LEAVE, NO_SHOW = "Unpaid leave", "No call no show"
+HOURS_TYPES = ("Worked", "PTO", "Holiday", "Sick", "Closed", UNPAID_LEAVE, NO_SHOW)
 LEAVE_TYPES = ("PTO", "Holiday", "Sick")
+# time off whose hours fill in from Company Settings when the type is chosen; a Sick day's hours are typed in, if any
+# (owner, 2026-12-04: filling them in was paying sick hours nobody meant to pay)
+AUTO_HOURS_TYPES = ("PTO", "Holiday")
+# 0-hour days, never paid as time off: the business was closed, or the person was off without pay (1.7: unpaid leave,
+# and no call no show, which is only tracked: it doesn't change anyone's pay)
+ZERO_TYPES = ("Closed", UNPAID_LEAVE, NO_SHOW)
+WORKDAYS_PER_WEEK = 5   # Mon-Fri: the "working days" of the unpaid leave rule (each one is its share of salary)
 
 
 def hours_type(e: TimeEntry) -> str:
@@ -125,6 +133,27 @@ def is_closed(e: TimeEntry) -> bool:
     return hours_type(e) == "Closed"
 
 
+def is_zero_day(e: TimeEntry) -> bool:
+    """A 0-hour day: Closed, Unpaid leave or No call no show."""
+    return hours_type(e) in ZERO_TYPES
+
+
+def unpaid_salary_days(entries: list[TimeEntry], start: date, end: date) -> tuple[int, int]:
+    """(unpaid working days, working days) of a salaried person's pay period start..end (1.7, owner's rule): each
+    working day (Mon-Fri) marked Unpaid leave takes its share off the period's salary, so 4 of 5 days unpaid in a
+    weekly period pays 1/5 of it, and every working day unpaid pays nothing. Unpaid leave on a weekend changes
+    nothing."""
+    unpaid_on = {e.work_date for e in entries if hours_type(e) == UNPAID_LEAVE}
+    workdays = unpaid = 0
+    d = start
+    while d <= end:
+        if d.weekday() < WORKDAYS_PER_WEEK:
+            workdays += 1
+            unpaid += d in unpaid_on
+        d += timedelta(days=1)
+    return unpaid, workdays
+
+
 def leave_default_hours(company: Company, kind: str) -> Decimal:
     """Company Settings hours for a PTO / Holiday / Sick day (0 for Worked or Closed), 2 dp, 0-24."""
     value = getattr(company, f"{kind.lower()}_hours", 0) if kind in LEAVE_TYPES else 0
@@ -138,8 +167,8 @@ def leave_is_paid(company: Company, kind: str) -> bool:
 
 def entry_hours(e: TimeEntry) -> Decimal:
     """All hours on the day: the hours typed in when set, else complete pairs minus the lunch deduct; 0 on a Closed
-    day. Never negative, 2 dp."""
-    if is_closed(e):
+    day (or Unpaid leave / No call no show). Never negative, 2 dp."""
+    if is_zero_day(e):
         return ZERO
     if e.salary_hours is not None:
         return _hours2(max(Decimal(str(e.salary_hours)), ZERO))
@@ -240,9 +269,10 @@ class PeriodLog:
             if is_leave(e):
                 totals[hours_type(e)] = totals.get(hours_type(e), ZERO) + entry_hours(e)
         parts = [f"{t} {totals[t]:.2f}" for t in LEAVE_TYPES if t in totals]
-        closed = sum(1 for e in self.entries if is_closed(e))
-        if closed:
-            parts.append(f"Closed {closed} day{'s' if closed != 1 else ''}")
+        for kind in ZERO_TYPES:
+            n = sum(1 for e in self.entries if hours_type(e) == kind)
+            if n:
+                parts.append(f"{kind} {n} day{'s' if n != 1 else ''}")
         return ", ".join(parts)
 
     def notes_text(self) -> str:
@@ -319,18 +349,24 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
                     check_number: int, check_date: date, period_start: date, period_end: date,
                     other_deductions: Decimal = ZERO, memo: str = "",
                     advance_repaid: Decimal = ZERO, book_hours: Decimal = ZERO,
-                    pto_hours: Decimal = ZERO) -> PayrollRecord:
+                    pto_hours: Decimal = ZERO, unpaid_days: tuple[int, int] = (0, 0)) -> PayrollRecord:
     """Gross, flat-percent withholding estimate and net for one employee/period. Hourly people are also paid for
     paid time off hours at their regular rate; salaried pay is the salary whatever the hours. A cash advance paid
     back (`advance_repaid`) comes off the net, not the gross. A flat-rate worker is paid `book_hours` x the flat rate,
-    plus `pto_hours` x their negotiated PTO rate; clock hours, overtime, holiday and sick days don't pay them."""
+    plus `pto_hours` x their negotiated PTO rate; clock hours, overtime, holiday and sick days don't pay them.
+    `unpaid_days` = (unpaid working days, working days) from unpaid_salary_days: a salaried check loses that share
+    (one unpaid day in a weekly period pays 4/5; a biweekly period with 5 unpaid days pays half)."""
     rate = _dec(employee.pay_rate)
     flat = is_flat_rate(employee)
     if flat:
         regular_pay, overtime_pay = money(_dec(book_hours) * rate), money(0)
         leave_pay = money(_dec(pto_hours) * _dec(employee.pto_rate))
     elif employee.pay_type.strip().lower() == "salary":
-        regular_pay, overtime_pay, leave_pay = salary_check_amount(employee, company), money(0), money(0)
+        salary = salary_check_amount(employee, company)
+        off, workdays = unpaid_days
+        if off and workdays:
+            salary = money(salary * (workdays - off) / workdays)
+        regular_pay, overtime_pay, leave_pay = salary, money(0), money(0)
     else:
         regular_pay = money(hours.regular * rate)
         overtime_pay = money(hours.overtime * rate * _dec(company.overtime_multiplier))

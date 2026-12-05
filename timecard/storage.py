@@ -41,7 +41,7 @@ EMPLOYEE_HEADERS = ["EmployeeID", "FirstName", "LastName", "Address1", "Address2
                     "PayType", "PayRate", "Active", "Notes", "SalaryBasis", "ClockPin", "W9OnFile", "W9Date",
                     "AdvancePerCheck", "HireDate", "LegalName", "BusinessName", "TaxClass", "TinType", "TinLast4",
                     "TinEncrypted", "Phone", "Email", "EmergencyContact", "EmergencyPhone", "PtoRate",
-                    "PtoHours"]
+                    "PtoHours", "FullWeekHours"]
 TIMELOG_HEADERS = ["Date", "EmployeeID", "Employee", "In1", "Out1", "In2", "Out2",
                    "LunchDeductMin", "Hours", "Notes", "SalaryHours", "HoursType", "In3", "Out3"]
 PAYROLL_HEADERS = ["CheckNumber", "CheckDate", "PeriodStart", "PeriodEnd", "EmployeeID", "Employee",
@@ -94,7 +94,9 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #   9 = 1.6: Employees HireDate, W-9 details (encrypted tax ID), contact, PtoRate, PtoHours, the Flat rate pay type;
 #       RepairOrders, RepairOrderLines and Sales sheets; Expenses RepairOrderID; pto_*, tin_*, sales tax, jobs and
 #       sales settings
-SCHEMA_VERSION = 9
+#  10 = 1.7: Employees FullWeekHours; TimeLog HoursType "Unpaid leave" / "No call no show" (an older copy would pay
+#       a whole unpaid week's salary); lock_dashboard and card_fee_percent settings
+SCHEMA_VERSION = 10
 META_KEYS = ("schema_version", "app_version")
 
 # Hours WORKED (column I): 0 for PTO/Holiday/Sick/Closed (L); the typed salary hours (K) when set; else the three
@@ -528,6 +530,7 @@ class TimecardBook:
             emergency_contact=_text(r.get("emergencycontact")), emergency_phone=_text(r.get("emergencyphone")),
             pto_rate=max(calc.money(_to_decimal(r.get("ptorate"))), ZERO),
             pto_allowance_hours=max(calc.money(_to_decimal(r.get("ptohours"))), ZERO),
+            full_week_hours=calc.money(_to_decimal(r.get("fullweekhours"))) or Decimal("36"),   # blank: 36
         )
 
     @staticmethod
@@ -797,7 +800,7 @@ class TimecardBook:
 
     def _write_employees(self, ws: Worksheet) -> None:
         _write_header(ws, EMPLOYEE_HEADERS, [12, 14, 16, 28, 28, 10, 12, 8, 30, 12, 14, 10, 12, 14, 12,
-                                             22, 22, 18, 8, 8, 16, 14, 24, 22, 14, 10])
+                                             22, 22, 18, 8, 8, 16, 14, 24, 22, 14, 10, 14])
         for emp in sorted(self.employees.values(), key=lambda e: e.employee_id):
             ws.append([emp.employee_id, emp.first_name, emp.last_name, emp.address1, emp.address2,
                        emp.pay_type, float(calc.money(emp.pay_rate)),
@@ -808,7 +811,7 @@ class TimecardBook:
                        float(emp.advance_per_check), emp.hire_date, emp.legal_name, emp.business_name,
                        emp.tax_class, emp.tin_type, emp.tin_last4, emp.tin_enc, emp.phone, emp.email,
                        emp.emergency_contact, emp.emergency_phone, float(calc.money(emp.pto_rate)),
-                       float(calc.money(emp.pto_allowance_hours))])
+                       float(calc.money(emp.pto_allowance_hours)), float(calc.money(emp.full_week_hours))])
             ws.cell(ws.max_row, EMPLOYEE_HEADERS.index("TinLast4") + 1).number_format = "@"   # text: "0123"
             if emp.w9_date:
                 ws.cell(ws.max_row, 13).number_format = FMT_DATE

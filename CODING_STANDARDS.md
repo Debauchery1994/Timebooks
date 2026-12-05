@@ -23,7 +23,7 @@ The package is built in layers. A module may import from its own layer or the la
 |---|---|---|---|
 | 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, Windows bridges (`receipt_watch`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
 | 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
-| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
 | 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
 | 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
@@ -92,10 +92,16 @@ Put it in the **lowest layer that every caller can import**:
 | An OK/Cancel dialog | subclass `ui.common.ModalDialog` (`body`, `apply`, optional `buttons`) |
 | Lock a tab behind the PIN | mix in `ui.pin.PinLockable` and set `pin_key`, `pin_what`, `pin_purpose` |
 | Table look, scrolling, wrapping rows | `ui.common.style_tree`, `ScrollFrame`, `FlowFrame` |
+| A chart | `ui.charts.ColumnChart` (periods x money, bars side by side / stacked) or `RowChart` (one bar per row); colours from `charts.series_colors()` (theme-aware); a table of the same numbers beside it |
+| A form beside a tab's list | `ui.common.side_panel(tab, title)` (scrolls; keeps its room before the list) |
+| A page that must never cut anything off | `ui.common.scroll_page(parent)` (fills the window, scrolls when it doesn't fit) |
+| A row of buttons / filters | `ui.common.FlowFrame` with `.group()`s (wraps instead of cutting off; never `pack(side="right")` in a bar) |
+| Tab names that fit | `ui.common.fit_tabs(notebook)` (App calls it on resize, text size and feature changes) |
 | Open a made file; safe file names | `ui.common.open_file`, `ui.common.safe_filename` |
 | Is the app waiting on the user? | `ui.common.app_busy(root)` (see 4.4) |
 | Per-PC settings | `App.settings` (`ui.common.Settings`); paths stored with `paths.store_path` / `resolve_path` |
-| Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir` |
+| Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir`, `paths.downloads_dir`; any other Windows folder: `paths.windows_known_folder(FOLDERID)` |
+| The text inside a PDF (not scanned) | `receipts_ocr.pdf_text_lines(path)` ([] when it has none: then OCR) |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
 
 When you add a shared helper, add it to this list in the same change.
@@ -145,6 +151,12 @@ When you add a shared helper, add it to this list in the same change.
 - **MUST** — `apply()` checks everything and returns `False` with a message before setting `result`. It changes
   nothing outside the dialog; the caller saves the result.
 - **SHOULD** — every dialog subclasses `ModalDialog`; custom button words go in `buttons()`.
+- **MUST** — every field and button can be reached at the largest text size on a small laptop screen: a long
+  form scrolls (`ScrollFrame`; beside a list, `side_panel`; a stacked page, `scroll_page`), a button bar wraps
+  (`FlowFrame`). Widgets packed after one with `expand=True` are the first to vanish when space runs out. Check
+  new screens at 200% text in a 1366x728 window *(1.7)*.
+- **MUST** — Tk sizes from `cget("width")` / `cget("height")` may be screen distances ("10c"), not pixels:
+  use `winfo_reqwidth()` / `winfo_width()` for numbers *(1.7)*.
 - **SHOULD** — a tab's after-a-change steps (mark dirty, refresh, status with the save hint) go through one
   method. Today that's `_changed` in each tab (DEBT D2).
 
@@ -260,4 +272,7 @@ When you add a shared helper, add it to this list in the same change.
 | 1.7 | A failed wait handle could spin a CPU core | 4.4 no busy loops; fall back on failure |
 | 1.7 | One exception in a pop-up stopped every later pop-up | 4.4 `after()` loops reschedule in `finally` |
 | 1.7 | A workbook cell typed as "Infinity" stopped a tab from drawing | 3 unreadable numbers load as 0 |
+| 1.7 | At large text the Employees form's lower buttons were off the screen with no way to scroll | 4.3 every field reachable at 200% text; `side_panel` |
+| 1.7 | At 200% text on a laptop screen: the Time Card grid, the Pay & Checks record buttons, Employees / Sales bar buttons and every tab name were cut off | 4.3 `scroll_page`, `FlowFrame` bars, `fit_tabs` |
+| 1.7 | `int(canvas.cget("width"))` raised ValueError: the width was "10c" | 4.3 use `winfo_*` for sizes |
 | 1.7 | With Sales locked, the pop-up's "receipt #N is already recorded" question told whether a number was in the locked tab | 4.2 an add-only path's messages mustn't confirm or echo locked data |

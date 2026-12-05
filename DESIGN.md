@@ -307,14 +307,20 @@ stored (collect W-9s).
 - The Time Card shows the hours box and **Type** for everyone. Salaried people type their hours there (`8`, `7.5`,
   `7:30`; replaces the In/Out punches). For hourly people worked hours are always the punches; the box (headed "Time off
   hrs") is only open on a PTO / Holiday / Sick day.
-- **Choosing a type:** PTO / Holiday / Sick fills the day's hours from Company Settings → Time off
-  (`Company.pto_hours`, `holiday_hours`, `sick_hours`, default 8; editable for a part day); Closed (business closed) is
-  always 0 hours (so salaried hours don't look like overwork); going back to Worked clears the time off hours. The hours
+- **Choosing a type:** PTO / Holiday fills the day's hours from Company Settings → Time off
+  (`Company.pto_hours`, `holiday_hours`, default 8; editable for a part day). A Sick day starts with no hours (1.7,
+  owner's decision: filling them in paid sick hours nobody meant to pay); type them in if they should count, and they
+  are paid only when "Sick" is ticked. `Company.sick_hours` stays in the workbook but is no longer shown or used.
+  Closed (business closed), Unpaid leave and No call no show (1.7) are always 0 hours (so salaried hours don't look like overwork); going back to Worked clears the time off hours. The hours
   are stored on the day, so changing the setting later doesn't change past days.
 - **Pay:** hourly people are paid for PTO / Holiday / Sick hours at their regular rate when that type's switch is on
   (`Company.pto_paid`, `holiday_paid`, `sick_paid`, default on); otherwise the day is only noted. Paid time off never
-  counts toward overtime (`HoursSummary.paid_leave`, `PayrollRecord.leave_hours` / `leave_pay`). Closed days are unpaid
-  for hourly people. Salaried pay is the salary whatever the days say.
+  counts toward overtime (`HoursSummary.paid_leave`, `PayrollRecord.leave_hours` / `leave_pay`). Closed, Unpaid leave and
+  No call no show days are unpaid for hourly people. Salaried pay is the salary whatever the days say, except Unpaid
+  leave (1.7, owner's rule): each working day (Mon-Fri) of Unpaid leave takes its share off the period's salary
+  (`calc.unpaid_salary_days`: salary x (working days - unpaid days) / working days; 4 of 5 unpaid in a weekly period
+  pays 1/5, all of them pays nothing and Pay & Checks says so). Unpaid leave on a weekend changes nothing. No call no
+  show is tracking only: it never changes pay.
 - `calc.entry_hours` = all hours on the day (0 when Closed); `calc.day_hours` = hours **worked** (0 for PTO/Holiday/Sick/Closed), which is what
   pay, overtime, the Year Log, monthly summary, statements and memos count; `calc.leave_hours` = time off. The TimeLog
   `Hours` formula follows the same rule (verified in GridCraft). Time Card footer shows Time off; Year Log has a Time
@@ -485,3 +491,38 @@ stored (collect W-9s).
   bank and its format are known. Schema 7.
 - **History is never rewritten**: a written check keeps the payee, amount and date it was written for (renaming a
   vendor doesn't change it); the only change is voiding it, and its number is never reused.
+
+## 1.7: Receipt pop-up and invoice PDFs
+- **Receipt pop-up** (`receipt_watch.py`; Sales > Receipt Pop-up…, settings for this PC: on/off, the receipt
+  printer, the invoice PDF folder, default Downloads): a job added to the receipt printer opens the Sale form as
+  "Save this sale?" (Save / Skip). Only that printer counts, so checks never bring it up. Jobs come from Windows' job
+  notices (each job once; reading the queue every second when notices aren't available). It waits while the app is
+  waiting on the user (`ui.common.app_busy`). With Sales locked it can still add the sale but shows nothing about the
+  others and asks no "already recorded" question. With another year's workbook open it says which one to open.
+- **Fill from the invoice PDF** (`invoice_import.py`): the billing software's invoice, saved as a PDF in the invoice
+  folder in the last 10 minutes, fills the pop-up (each PDF once); New Sale and the pop-up also have "Fill from
+  invoice PDF…". Read by label: invoice # (receipt #), Date, R/O, customer "Name (CODE)", vehicle line, VIN,
+  Labor / Parts / Hazmat* / Supplies* / Taxes, Invoice Total, PAYMENTS method. Sale before tax = Invoice Total -
+  Taxes; taxed part = whichever of the Company Settings rule, labor, parts, both or everything gives the printed tax
+  at the Company Settings rate; paid by Cash / Check / Card (any card) / Other (anything else or a mix); date = the
+  payment date, else the invoice date; vehicle, VIN and R/O go in the note; `Sale.source` = the PDF's file name.
+  The form is always shown for a person to check; figures that don't add up to the total are pointed out.
+  Once read, the PDF is deleted if it's in the invoice folder (owner's decision: no copies kept; the billing
+  software can print the invoice again). A PDF picked from elsewhere is left alone.
+- **Credit card total**: "Save this sale?" shows, large at the top, "Credit card total: $X" = the customer's
+  total + `Company.card_fee_percent` (Company Settings > "Card fee shown (%)", default 3; 0 = not shown), to the
+  cent (`sales.card_total`), so nobody works it out and the customer isn't surprised. Display only: the fee isn't
+  the shop's money, so it is never recorded; the sale keeps the invoice total.
+- **Dashboard tab** (`dashboard.py`, `ui/dashboard_tab.py`, `ui/charts.py`; first tab, but the app still opens on
+  the Time Card; Locked by PIN > Dashboard, on by default): Show Day / Week / Month / Year with < > and Today (one
+  row above both pages). **Revenue**: tiles (revenue before tax, expenses, payroll, profit or loss, sales tax
+  collected, sales), a column chart (Year: months, Month: days, Week: its days, Day: the 14 days up to it) with
+  Revenue beside Expenses + Payroll stacked, hover figures, and the same numbers in a table. Revenue = sales before
+  tax; expenses = approved, less "Sales tax" payments; payroll = gross on non-voided checks by check date (paychecks
+  aren't expenses, so nothing counts twice). **Employees**: hours worked per person (chart) and days worked, hours,
+  PTO / Holiday, Sick, Unpaid leave, No call no show, missed days (Sick + Unpaid + No call no show), full weeks and
+  average hours a week. A **full week** = at least `Employee.full_week_hours` worked in a workweek (Employees tab >
+  Full week; default 36; column FullWeekHours); counted over the finished workweeks that touch the range and have
+  something on the person's time card. Charts drawn on a Tk canvas (nothing installed), in the theme's colours.
+- Schema 10 (1.7): Employees FullWeekHours; HoursType Unpaid leave / No call no show; lock_dashboard,
+  card_fee_percent.

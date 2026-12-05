@@ -181,16 +181,16 @@ def lines_from_text(text_lines: list[str], year: int | None = None) -> list[Bank
 def statement_text(path: str | Path) -> list[str]:
     """Text lines of a statement: a PDF's own text when it has some (emailed / downloaded statements), else every page
     read with the receipt reader (scanned statements and photos)."""
+    from . import receipts_ocr
     p = Path(path)
     if p.suffix.lower() == ".pdf":
+        lines = receipts_ocr.pdf_text_lines(p)   # the PDF's own text, when it has some
+        if lines:
+            return lines
         import pypdfium2 as pdfium
         pdf = pdfium.PdfDocument(str(p))
         try:
-            text = "\n".join(page.get_textpage().get_text_range() for page in pdf)
-            if len(text.strip()) > 40:
-                return [ln for ln in text.splitlines() if ln.strip()]
             from tempfile import TemporaryDirectory
-            from . import receipts_ocr
             out: list[str] = []
             with TemporaryDirectory() as d:
                 for i, page in enumerate(pdf):
@@ -200,7 +200,6 @@ def statement_text(path: str | Path) -> list[str]:
             return out
         finally:
             pdf.close()
-    from . import receipts_ocr
     return receipts_ocr.ocr_image(p).lines
 
 

@@ -81,16 +81,20 @@ class TimeCardTab(PinLockable, ttk.Frame):
         ttk.Button(a2, text="Print time card", style="Accent.TButton",
                    command=self.print_timecard).pack(side="left")
         ttk.Button(a2, text="Clock-in QR…", command=self.show_clock_qr).pack(side="left", padx=6)
-        ttk.Label(self, text="Type times like 8, 830a, 5:15 pm or 17:15. Tab / Enter moves to the next cell.",
-                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
-        self.v_salary_hint = tk.StringVar(value="")   # set in rebuild() for salaried people
-        hint = ttk.Label(self, textvariable=self.v_salary_hint, style="Muted.TLabel", justify="left")
-        hint.pack(anchor="w", fill="x", pady=(0, 6))
-        hint.bind("<Configure>", lambda e: hint.configure(wraplength=max(e.width - 8, 200)))
-
+        # the hints scroll with the grid: at large text on a small screen, fixed above it they took all the room and
+        # the grid of days couldn't be seen at all
         self.scroll = ScrollFrame(self)
         self.scroll.pack(fill="both", expand=True)
-        self.grid_frame = self.scroll.inner
+        hints = ttk.Frame(self.scroll.inner)
+        hints.pack(fill="x")
+        ttk.Label(hints, text="Type times like 8, 830a, 5:15 pm or 17:15. Tab / Enter moves to the next cell.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+        self.v_salary_hint = tk.StringVar(value="")   # set in rebuild() for salaried people
+        hint = ttk.Label(hints, textvariable=self.v_salary_hint, style="Muted.TLabel", justify="left")
+        hint.pack(anchor="w", fill="x", pady=(0, 6))
+        hint.bind("<Configure>", lambda e: hint.configure(wraplength=max(e.width - 8, 200)))
+        self.grid_frame = ttk.Frame(self.scroll.inner)   # rebuild() empties and refills this
+        self.grid_frame.pack(fill="both", expand=True)
 
         foot = ttk.Frame(self, style="Card.TFrame", padding=(14, 10))
         foot.pack(side="bottom", fill="x", pady=(8, 0))
@@ -311,7 +315,7 @@ class TimeCardTab(PinLockable, ttk.Frame):
             se.grid(row=r, column=c_lunch + 2, padx=3, pady=2, ipady=2)
             self._bind_cell(se, idx, lambda rw=row, w=se: self._commit_salary_hours(rw, w))
             row.salary = se
-            kb = ttk.Combobox(g, values=list(calc.HOURS_TYPES), state="readonly", width=8)
+            kb = ttk.Combobox(g, values=list(calc.HOURS_TYPES), state="readonly", width=14)
             kb.grid(row=r, column=c_lunch + 3, padx=3, pady=2, sticky="w")
             kb.bind("<<ComboboxSelected>>", lambda ev, rw=row, w=kb: self._choose_type(rw, w.get()))
             row.kind = kb
@@ -445,15 +449,18 @@ class TimeCardTab(PinLockable, ttk.Frame):
         self._update_entry(row, salary_hours=hours)
 
     def _choose_type(self, row: _DayRow, kind: str) -> None:
-        """Type chosen: a PTO / Holiday / Sick day takes its hours from Company Settings; Closed is 0 hours; back to
+        """Type chosen: a PTO / Holiday day takes its hours from Company Settings; a Sick day starts with no hours
+        (type them in if any are meant to count); Closed, Unpaid leave and No call no show are 0 hours; back to
         Worked drops the time off hours so the punches (or the salaried hours typed next) count again."""
         if self.book is None:
             return
         cur = self.book.get_entry(row.eid, row.d)
         changes: dict = {"hours_type": kind}
-        if kind in calc.LEAVE_TYPES:
+        if kind in calc.AUTO_HOURS_TYPES:
             changes["salary_hours"] = calc.leave_default_hours(self.book.company, kind)
-        elif calc.hours_type(cur) != "Worked" or kind == "Closed":
+        elif kind in calc.LEAVE_TYPES:   # Sick: nothing filled in (owner's choice)
+            changes["salary_hours"] = None
+        elif calc.hours_type(cur) != "Worked" or kind in calc.ZERO_TYPES:
             changes["salary_hours"] = None
         self._update_entry(row, **changes)
         self._fill_hours_type(row, self.book.get_entry(row.eid, row.d))

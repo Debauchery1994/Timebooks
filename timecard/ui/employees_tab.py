@@ -13,8 +13,8 @@ from ..models import Employee
 from .. import advances, calc, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
 from .common import (
-    F, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
-    salary_amount_text, style_tree,
+    F, FlowFrame, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
+    salary_amount_text, side_panel, style_tree,
 )
 from .dialogs import BackupDialog, ExportStatementsDialog
 from .pin import PinLockable
@@ -467,17 +467,19 @@ class EmployeesTab(PinLockable, ttk.Frame):
 
         left = ttk.Frame(self)
         left.pack(side="left", fill="both", expand=True)
-        bar = ttk.Frame(left)
+        bar = FlowFrame(left, gap=10)   # wraps at large text instead of cutting buttons off
         bar.pack(side="top", fill="x", pady=(0, 6))
         self.v_show_former = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar, text="Show former team members", variable=self.v_show_former,
+        g = bar.group()
+        ttk.Checkbutton(g, text="Show former team members", variable=self.v_show_former,
                         command=self.refresh).pack(side="left")
         self.v_count = tk.StringVar()
-        ttk.Button(bar, text="\U0001F512 Lock", command=self.lock).pack(side="right")
-        ttk.Button(bar, text="Export Annual Statements…", command=self.export_statements).pack(side="right",
-                                                                                                padx=(0, 8))
-        ttk.Button(bar, text="Backup…", command=self.open_backup).pack(side="right", padx=(0, 8))
-        ttk.Label(bar, textvariable=self.v_count, style="Muted.TLabel").pack(side="right", padx=10)
+        ttk.Label(g, textvariable=self.v_count, style="Muted.TLabel").pack(side="left", padx=10)
+        g = bar.group()
+        ttk.Button(g, text="Backup…", command=self.open_backup).pack(side="left")
+        ttk.Button(g, text="Export Annual Statements…", command=self.export_statements).pack(side="left", padx=(8, 0))
+        g = bar.group()
+        ttk.Button(g, text="\U0001F512 Lock", command=self.lock).pack(side="left")
         cols = ("id", "name", "type", "active", "rate", "adv")
         self.tree = ttk.Treeview(left, columns=cols, show="headings", selectmode="browse")
         for c, h, w, anchor in (("id", "ID", 70, "w"), ("name", "Name", 220, "w"), ("type", "Pay Type", 150, "w"),
@@ -492,8 +494,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         vsb.pack(side="left", fill="y")
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
 
-        form = ttk.LabelFrame(self, text="Employee", padding=12)
-        form.pack(side="left", fill="y", padx=(12, 0))
+        form = side_panel(self, "Employee")
         self.v = {k: tk.StringVar() for k in ("first", "last", "address1", "address2", "pay_type",
                                               "salary_basis")}
         self.v_active = tk.BooleanVar(value=True)
@@ -558,6 +559,13 @@ class EmployeesTab(PinLockable, ttk.Frame):
         ttk.Entry(pto_row, textvariable=self.v_pto, width=8).pack(side="left")
         ttk.Label(pto_row, text="  hours (blank = no PTO)", style="Muted.TLabel").pack(side="left")
         pto_row.grid(row=r, column=1, sticky="w", pady=3)
+        r += 1
+        self.v_full_week = tk.StringVar(value="36")
+        ttk.Label(form, text="Full week").grid(row=r, column=0, sticky="w", pady=3)
+        fw_row = ttk.Frame(form)
+        ttk.Entry(fw_row, textvariable=self.v_full_week, width=8).pack(side="left")
+        ttk.Label(fw_row, text="  hours worked (Dashboard)", style="Muted.TLabel").pack(side="left")
+        fw_row.grid(row=r, column=1, sticky="w", pady=3)
         r += 1
         self.v_rate = tk.StringVar(value="Rate on file: -")
         ttk.Label(form, textvariable=self.v_rate, style="Muted.TLabel", wraplength=300, justify="left").grid(
@@ -633,11 +641,11 @@ class EmployeesTab(PinLockable, ttk.Frame):
         return (self.selected, *(self.v[k].get() for k in ("first", "last", "address1", "address2", "salary_basis",
                                                            "pay_type")),
                 bool(self.v_active.get()), self.notes.get("1.0", "end").strip(), bool(self.v_w9.get()),
-                self.v_w9_date.get(), self.v_hired.get(), self.v_pto.get())
+                self.v_w9_date.get(), self.v_hired.get(), self.v_pto.get(), self.v_full_week.get())
 
     def _restore_form(self, state: tuple) -> None:
         """Put back what was typed before a lock, over the saved record of the person it was typed for."""
-        eid, first, last, address1, address2, basis, pay_type, active, notes, w9, w9_date, hired, pto_hours = state
+        eid, first, last, address1, address2, basis, pay_type, active, notes, w9, w9_date, hired, pto_hours,             full_week = state
         if eid is not None:
             # the form only: selecting their row in the list would load the saved record over the typing
             self._show(self.book.employees[eid])
@@ -651,6 +659,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_w9_date.set(w9_date)
         self.v_hired.set(hired)
         self.v_pto.set(pto_hours)
+        self.v_full_week.set(full_week)
         self._show_basis()
 
     def on_pin_lock(self) -> None:
@@ -737,6 +746,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_w9_date.set(e.w9_date.isoformat() if e.w9_date else "")
         self.v_hired.set(e.hire_date.isoformat() if e.hire_date else "")
         self.v_pto.set(f"{e.pto_allowance_hours.normalize():f}" if e.pto_allowance_hours else "")
+        self.v_full_week.set(f"{e.full_week_hours.normalize():f}")
         self.btn_deact.configure(text="No Longer With Company" if e.active else "Reactivate")
         self._form_base = self._form_state()
 
@@ -773,6 +783,7 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.v_w9_date.set("")
         self.v_hired.set("")
         self.v_pto.set("")
+        self.v_full_week.set("36")
         self.btn_deact.configure(text="No Longer With Company")
         self._form_base = self._form_state()
 
@@ -811,12 +822,21 @@ class EmployeesTab(PinLockable, ttk.Frame):
             messagebox.showwarning("Employees", "PTO a year: enter the hours (e.g. 40), or leave it blank if this "
                                    "person doesn't get PTO.", parent=self)
             return None
+        try:
+            full_week = Decimal(self.v_full_week.get().strip() or "36")
+            if not full_week.is_finite() or not 1 <= full_week <= 100:
+                raise ArithmeticError
+        except ArithmeticError:
+            messagebox.showwarning("Employees", "Full week: enter the hours worked that make a full week for this "
+                                   "person (e.g. 36).", parent=self)
+            return None
         return dict(first_name=first, last_name=last, address1=self.v["address1"].get().strip(),
                     address2=self.v["address2"].get().strip(), pay_type=self.v["pay_type"].get() or "Hourly",
                     salary_basis=self.v["salary_basis"].get() or "Annual",
                     active=bool(self.v_active.get()), notes=self.notes.get("1.0", "end").strip(),
                     w9_on_file=bool(self.v_w9.get()), w9_date=w9_date if self.v_w9.get() else None,
-                    hire_date=hired, pto_allowance_hours=calc.money(pto_hours))
+                    hire_date=hired, pto_allowance_hours=calc.money(pto_hours),
+                    full_week_hours=calc.money(full_week))
 
     def add(self) -> None:
         if self.book is None:

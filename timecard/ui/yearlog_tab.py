@@ -190,7 +190,7 @@ class YearLogTab(PinLockable, ttk.Frame):
                                      g.leave_text(), g.lunch_minutes or "", g.notes_text()))
             for e in g.entries:
                 off = (f"{calc.hours_type(e)} {fmt_hours(calc.leave_hours(e))}" if calc.is_leave(e)
-                       else "Closed" if calc.is_closed(e) else "")
+                       else calc.hours_type(e) if calc.is_zero_day(e) else "")
                 self.tree.insert(pid, "end", iid=f"{e.employee_id}|{e.work_date.isoformat()}|day",
                                  values=(f"{e.work_date:%a %m/%d}   {self._punches(e)}", "",
                                          fmt_hours(calc.day_hours(e)), off, e.lunch_deduct_min or "", e.notes))

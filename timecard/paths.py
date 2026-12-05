@@ -106,8 +106,12 @@ def kept_folder(parent: Path, name: str, old_name: str) -> Path:
     return old if old.is_dir() and not new.exists() else new
 
 
-def windows_documents() -> Path | None:
-    """The user's real Documents folder from Windows (it may be redirected, e.g. to OneDrive), or None."""
+FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
+FOLDERID_DOWNLOADS = "{374DE290-123F-4565-9164-39C4925E467B}"
+
+
+def windows_known_folder(folder_id: str) -> Path | None:
+    """One of the user's folders from Windows by its FOLDERID (it may be redirected, e.g. to OneDrive), or None."""
     if sys.platform != "win32":
         return None
     try:
@@ -119,7 +123,7 @@ def windows_documents() -> Path | None:
             _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
                         ("Data4", ctypes.c_ubyte * 8)]
 
-        u = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")   # FOLDERID_Documents
+        u = uuid.UUID(folder_id)
         guid = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
         out = ctypes.c_wchar_p()
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) != 0:
@@ -130,6 +134,16 @@ def windows_documents() -> Path | None:
             ctypes.windll.ole32.CoTaskMemFree(out)
     except (OSError, AttributeError, ValueError):
         return None
+
+
+def windows_documents() -> Path | None:
+    """The user's real Documents folder from Windows, or None."""
+    return windows_known_folder(FOLDERID_DOCUMENTS)
+
+
+def downloads_dir() -> Path:
+    """The user's Downloads folder (where Edge saves a PDF by default)."""
+    return windows_known_folder(FOLDERID_DOWNLOADS) or Path.home() / "Downloads"
 
 
 def default_workbook_dir(base: Path | None = None, portable: bool | None = None) -> Path:

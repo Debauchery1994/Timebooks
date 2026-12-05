@@ -29,7 +29,7 @@ from .common import (
     AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS, F, GRIDCRAFT_EXE, LOG_PATH, OLD_OUTPUT_DIR_NAME, OUTPUT_DIR_NAME, P,
     SETTINGS_DIR, Settings, TEXT_SCALES, THEMES, THEME_NAMES, _appearance, _apply_brand_palette, _brand,
     app_busy, apply_appearance, apply_tk_colors,
-    documents_dir, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
+    documents_dir, fit_tabs, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
     setup_logging, tag_role,
 )
 from .company_tab import CompanyTab
@@ -38,6 +38,7 @@ from .vendors_tab import VendorsTab
 from .accounts_tab import AccountsTab
 from .jobs_tab import JobsTab
 from .sales_tab import SalesTab
+from .dashboard_tab import DashboardTab
 from .year_end_dialog import YearEndDialog
 from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog, StartPositionDialog
 from .employees_tab import EmployeesTab
@@ -84,6 +85,7 @@ class App(tk.Tk):
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
         self.nb = ttk.Notebook(self.body, padding=(8, 8, 8, 4))
+        self.dashboard_tab = DashboardTab(self.nb, self)
         self.timecard_tab = TimeCardTab(self.nb, self)
         self.employees_tab = EmployeesTab(self.nb, self)
         self.yearlog_tab = YearLogTab(self.nb, self)
@@ -95,7 +97,7 @@ class App(tk.Tk):
         self.sales_tab = SalesTab(self.nb, self)
         self.company_tab = CompanyTab(self.nb, self)
         # The tab registry: (tab, label, the Company feature switch that shows it, or None for always shown).
-        self.tab_specs = ((self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
+        self.tab_specs = ((self.dashboard_tab, "Dashboard", None), (self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
                           (self.yearlog_tab, "Year Log", "use_timecards"), (self.payroll_tab, "Pay & Checks",
                                                                             "use_payroll"),
                           (self.expenses_tab, "Expenses", "use_expenses"), (self.vendors_tab, "Vendors", "use_vendors"),
@@ -103,9 +105,11 @@ class App(tk.Tk):
                           (self.sales_tab, "Sales", "use_sales"), (self.company_tab, "Company Settings", None))
         for tab, text, _feature in self.tab_specs:
             self.nb.add(tab, text=f"  {text}  ")
+        self.nb.select(self.timecard_tab)   # staff start on the Time Card; the Dashboard (first) is the owner's
         for tab in self.lockable_tabs:
             tab.init_pin_lock()
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.nb.bind("<Configure>", lambda e: fit_tabs(self.nb))
         self.welcome = self._build_welcome(self.body)
         self._show_book_ui(False)
 
@@ -183,9 +187,11 @@ class App(tk.Tk):
             self.company_tab.relayout_sections()
             self.company_tab.refresh_logo_preview()
         self.update_idletasks()
+        fit_tabs(self.nb)
         relayout_flows()
         if hasattr(self, "timecard_tab") and self.book is not None:
             self.timecard_tab.update_totals()
+            self.dashboard_tab.refresh()   # the charts take the theme's colours
         self.status(f"{_appearance['theme']} theme, text size {_appearance['scale']}%.")
 
     def refresh_branding(self) -> None:
@@ -595,6 +601,7 @@ class App(tk.Tk):
         self.accounts_tab.refresh()
         self.jobs_tab.refresh()
         self.sales_tab.refresh()
+        self.dashboard_tab.refresh()
         self.company_tab.refresh()
 
     def refresh_employees(self) -> None:
@@ -625,6 +632,8 @@ class App(tk.Tk):
             self.accounts_tab.refresh()   # expenses and checks may have changed elsewhere
         elif current is self.jobs_tab:
             self.jobs_tab.refresh()       # parts expenses tagged on the Expenses tab change job profit
+        elif current is self.dashboard_tab:
+            self.dashboard_tab.refresh()  # sales, expenses, checks and hours change on the other tabs
 
     def commit_pending(self) -> None:
         if self.book is not None:
@@ -739,11 +748,12 @@ class App(tk.Tk):
         sel = self.nb.select()
         if not sel or str(self.nb.tab(sel, "state")) == "hidden":
             self.nb.select(self.employees_tab)
+        fit_tabs(self.nb)
 
     @property
     def lockable_tabs(self) -> tuple:
-        return (self.timecard_tab, self.employees_tab, self.yearlog_tab, self.payroll_tab, self.expenses_tab,
-                self.vendors_tab, self.accounts_tab, self.jobs_tab, self.sales_tab, self.company_tab)
+        return (self.dashboard_tab, self.timecard_tab, self.employees_tab, self.yearlog_tab, self.payroll_tab,
+                self.expenses_tab, self.vendors_tab, self.accounts_tab, self.jobs_tab, self.sales_tab, self.company_tab)
 
     @property
     def pin_tabs(self) -> list:

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from ..calc import ZERO
 from .. import calc, money, repairs
 from ..models import RepairOrder
-from .common import MONTH_NAMES, ModalDialog, fmt_money, parse_date, parse_money, style_tree
+from .common import MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, parse_date, parse_money, style_tree
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -175,19 +175,22 @@ class JobsTab(PinLockable, ttk.Frame):
     def __init__(self, master, app: "App"):
         super().__init__(master, padding=12)
         self.app = app
-        bar = ttk.Frame(self)
+        bar = FlowFrame(self, gap=12)   # wraps at large text instead of cutting buttons off
         bar.pack(fill="x")
-        ttk.Button(bar, text="New Repair Order…", style="Accent.TButton", command=self.add).pack(side="left")
-        ttk.Button(bar, text="Edit…", command=self.edit).pack(side="left", padx=6)
-        ttk.Button(bar, text="Delete", command=self.delete).pack(side="left")
-        ttk.Label(bar, text="Month").pack(side="left", padx=(18, 4))
-        self.cb_month = ttk.Combobox(bar, values=["All months"] + list(MONTH_NAMES), state="readonly", width=12)
+        g = bar.group()
+        ttk.Button(g, text="New Repair Order…", style="Accent.TButton", command=self.add).pack(side="left")
+        ttk.Button(g, text="Edit…", command=self.edit).pack(side="left", padx=6)
+        ttk.Button(g, text="Delete", command=self.delete).pack(side="left")
+        g = bar.group()
+        ttk.Label(g, text="Month").pack(side="left", padx=(6, 4))
+        self.cb_month = ttk.Combobox(g, values=["All months"] + list(MONTH_NAMES), state="readonly", width=12)
         self.cb_month.current(0)
         self.cb_month.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         self.cb_month.pack(side="left")
-        ttk.Label(bar, text="Customer / vehicle").pack(side="left", padx=(12, 4))
+        g = bar.group()
+        ttk.Label(g, text="Customer / vehicle").pack(side="left", padx=(0, 4))
         self.v_find = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.v_find, width=20).pack(side="left")
+        ttk.Entry(g, textvariable=self.v_find, width=20).pack(side="left")
         self.v_find.trace_add("write", lambda *_: self.refresh())
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLS], show="headings", selectmode="browse")
         for c, h, w, a in self.COLS:
