@@ -1,0 +1,258 @@
+# TimeBooks coding standards
+
+How TimeBooks code is written, and where it goes. `DESIGN.md` says *what* the app does (workbook schema, business
+rules, check layouts); this file says *how* the code is built. The pre-release reviewer
+(`.claude/agents/timebooks-reviewer.md`) checks every change against both.
+
+Each rule has a level:
+
+- **MUST**: breaking it is a bug. The reviewer reports it as a finding.
+- **SHOULD**: the normal way. A change that doesn't follow it says why (in a comment or the commit message).
+- **DEBT**: known places where the code doesn't follow the standard yet (section 7). Don't add to them. Fix
+  them when you're working in that code anyway.
+
+Most rules came from a real bug. Those carry a tag such as *(1.3.0)*, and section 8 lists what happened.
+
+---
+
+## 1. Where code lives: the layers
+
+The package is built in layers. A module may import from its own layer or the layers below it, **never above**.
+
+| Layer | Modules | What belongs here | May import |
+|---|---|---|---|
+| 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, Windows bridges (`receipt_watch`, `receipts_ocr`) | Dataclasses; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
+| 1. Core math | `calc` | Money (`ZERO`, `CENT`, `money`, `fmt_money`), time and hours, pay, amount in words | layer 0 |
+| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
+| 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
+| 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
+
+Rules:
+
+- **MUST** — no module outside `ui/` imports `tkinter` or anything from `ui/`. Business rules have to work in
+  tests and scripts with no window.
+- **MUST** — a layer-2 module imports `TimecardBook` only for type hints (`if TYPE_CHECKING:`). It receives the book
+  as an argument; it never loads or saves a workbook itself.
+- **MUST** — sheet names, column headers and cell formats live in `storage.py` only.
+- **SHOULD** — the window doesn't do the math. A total, balance, due date or "is this allowed" check that a tab
+  works out goes in the layer-2 module for that area, where it can be tested. The tab calls it and shows the
+  answer.
+- **SHOULD** — one business area per module. A new feature with its own rules gets its own layer-2 module, its own
+  `ui/<area>_tab.py` (or a dialog in the closest tab), and its own `tests/test_<area>.py`. The three share the
+  area's name.
+- **SHOULD** — the order inside a module: module docstring (what it's for and its rules), imports, constants,
+  small pure functions, classes, then the `render_*` / I/O functions last.
+
+### Where does a new helper go?
+
+Put it in the **lowest layer that every caller can import**:
+
+1. Used only in one module: a function in that module (leading `_` if nothing else uses it).
+2. Used by several business modules: `calc.py` if it's money, hours or dates; otherwise the area module that owns it.
+3. Used by several tabs: `ui/common.py` (widgets, parsing typed text, formatting for the screen, app-wide checks).
+4. Used by several PDF makers: `checks.py` for now (see DEBT D3), as a **public** name.
+
+---
+
+## 2. Make it common, don't repeat it
+
+- **MUST** — check the reuse list below before writing a helper. Don't write a second version of
+  something that already exists.
+- **MUST** — a name used from another module is public (no leading `_`). `ck._money(...)` called from `sales.py`
+  means the helper is shared, so rename it and treat it as public (DEBT D3).
+- **SHOULD** — the rule of three. The second copy of a few lines is a warning sign; the third copy must become one
+  shared function, in the layer chosen by section 1. That covers repeated blocks of logic, and also repeated
+  wording that must stay the same, such as a status message used by several tabs.
+- **SHOULD** — constants have one home. `ZERO` and `CENT` live in `calc` (`from .calc import ZERO` or
+  `calc.ZERO`, either is fine); never write `Decimal("0")` or define a new `ZERO`. Other shared constants sit
+  beside the code that owns their meaning (`sales.PAID_BY`, `pin.PIN_UNLOCK_SECONDS`).
+- **SHOULD** — repeated layout becomes data plus a loop, not copy-pasted blocks. Example: the label/entry rows in
+  `SaleDialog.body` use one `row()` helper.
+- Don't merge code that only *looks* alike. Two pieces of security code (e.g. the two phone servers) can stay
+  separate when merging them would make either harder to check. Say so in a comment.
+
+### Reuse list (use these; don't rewrite them)
+
+| Need | Use |
+|---|---|
+| Zero, one cent, round to cents (ROUND_HALF_UP) | `calc.ZERO`, `calc.CENT`, `calc.money(x)` |
+| Money as text (`$1,234.50`; `symbol=""` for checks) | `calc.fmt_money` (also as `ui.common.fmt_money`) |
+| Typed money / date / hours to values | `ui.common.parse_money`, `ui.common.parse_date`, `calc.parse_hours`, `calc.parse_time` |
+| Hours and pay periods as text | `ui.common.fmt_hours`, `ui.common.fmt_period`, `calc.format_time` |
+| Pay periods | `calc.period_for`, `calc.periods_in_year`, `ui.common.period_index_for` |
+| Amount in words on checks | `calc.amount_to_words` |
+| Brand colors for PDFs | `branding.pdf_colors(company)`, `branding.ink_color` |
+| PDF page, header, table style, logo | `checks._doc`, `_header_fn`, `_table_style`, `_logo`, `_canvasmaker`, `_prep_out` (DEBT D3: to become public) |
+| A closed period (books closed) | `money.is_closed(book, d)`, `money.closed_message(book)` |
+| An OK/Cancel dialog | subclass `ui.common.ModalDialog` (`body`, `apply`, optional `buttons`) |
+| Lock a tab behind the PIN | mix in `ui.pin.PinLockable` and set `pin_key`, `pin_what`, `pin_purpose` |
+| Table look, scrolling, wrapping rows | `ui.common.style_tree`, `ScrollFrame`, `FlowFrame` |
+| Open a made file; safe file names | `ui.common.open_file`, `ui.common.safe_filename` |
+| Is the app waiting on the user? | `ui.common.app_busy(root)` (see 4.5) |
+| Per-PC settings | `App.settings` (`ui.common.Settings`); paths stored with `paths.store_path` / `resolve_path` |
+| Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir` |
+| Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
+
+When you add a shared helper, add it to this list in the same change.
+
+---
+
+## 3. Money and numbers
+
+- **MUST** — money is `Decimal`, never `float`, from typing through saving. Round with `calc.money` (cents,
+  ROUND_HALF_UP) and nothing else. Check amounts, the amount in words and totals must agree.
+- **MUST** — screens and PDFs show money through `fmt_money`, so they round the same way as the math.
+- **MUST** — reading a number from the workbook or from typed text never crashes and never invents money: text
+  that isn't a number becomes 0 (workbook) or a clear "not a number" message (typing). That includes "NaN" and
+  "Infinity" *(1.7)*.
+- **SHOULD** — totals are added from the rounded line amounts that were printed, so a column always adds up to its
+  total.
+
+## 4. Rules by area
+
+### 4.1 Workbook and data safety
+
+- **MUST** — saves are atomic: write a temp file, then replace. Loading an older workbook loses nothing; saving
+  keeps sheets, columns and rows it doesn't understand. An older copy never saves over a newer workbook (schema
+  version).
+- **MUST** — history is kept: former team members, written checks (only voided, never changed or deleted),
+  advances, payments. Delete only what was entered by mistake, and say so in the message.
+- **MUST** — IDs and check numbers are never reused. New IDs come from the area's `next_*_id`; check numbers from
+  `Company.next_check_number`.
+- **MUST** — nothing irreversible (moving a file, writing settings, recording a payment) happens before the last
+  step that can still fail or be cancelled *(1.3.0)*.
+
+### 4.2 Privacy and the PIN
+
+- **MUST** — pay rates are never shown or printed (screens, checks, stubs, memos, logs, error messages). Bank and
+  tax ID numbers stay masked.
+- **MUST** — a locked tab shows nothing and can't be reached with the keyboard. Any new way into a locked area
+  (a pop-up, a shortcut, a search, a report) either asks for the PIN or is *add-only and reveals nothing*. The
+  receipt pop-up is the example: it can add a sale while Sales is locked, but it shows no customer list and no
+  details of other sales *(1.7)*.
+- **MUST** — a list or hint in an unlocked area mustn't leak a locked area's data. Example: customer names
+  from Repair Orders showing on an expense.
+
+### 4.3 Dialogs and the window (tkinter)
+
+- **MUST** — never read a widget after `show()` returns. The window is gone. Copy what the caller needs to
+  plain attributes in `apply()` *(1.3.0)*.
+- **MUST** — `apply()` checks everything and returns `False` with a message before setting `result`. It changes
+  nothing outside the dialog; the caller saves the result.
+- **SHOULD** — every dialog subclasses `ModalDialog`; custom button words go in `buttons()`.
+- **SHOULD** — a tab's after-a-change steps (mark dirty, refresh, status with the save hint) go through one
+  method. Today that's `_changed` in each tab (DEBT D2).
+
+### 4.4 Background work, timers and pop-ups
+
+- **MUST** — only Tk's own thread touches widgets. A background thread hands results over through a
+  `queue.Queue` that an `after()` loop reads.
+- **MUST** — an `after()` loop reschedules itself in `finally`, so one error doesn't stop it for the rest of the
+  session. It logs the error and shows a status line *(1.7)*.
+- **MUST** — a background thread that stops by itself says so through its error callback, not only in the log.
+  The UI then shows it and stops polling *(1.7)*.
+- **MUST** — stopping or replacing a worker also drops the work it already queued (a fresh queue), and a worker
+  reports nothing after `stop()` *(1.7)*.
+- **MUST** — anything that pops up uninvited (a reminder, the receipt pop-up) first checks
+  `ui.common.app_busy(root)`. `grab_current()` alone misses Windows message boxes and Open/Save dialogs: Tk
+  timers keep running under them and they take no grab *(1.7)*.
+- **MUST** — no busy loops. Every wait has a timeout, and when a wait fails (not a timeout) the code falls back
+  or stops. It doesn't retry at full speed *(1.7)*.
+
+### 4.5 Windows and the portable app
+
+- **MUST** — nothing is installed on the PC. The app runs from a flash drive. Windows features are reached
+  through `ctypes` or packages bundled in the build. A new package goes in `requirements.txt` with an exact
+  version and must be bundled by PyInstaller.
+- **MUST** — every Windows API call has `argtypes` and `restype` set, and its return value is checked. A failed
+  call means "unknown", never "empty" (an empty print queue is not the same as an unreadable one) *(1.7)*.
+- **MUST** — a Windows-only feature checks `sys.platform == "win32"` (or the module's `available()`), and the
+  rest of the app works without it.
+
+### 4.6 Settings: per PC or per business
+
+- **MUST** — choose where a setting lives:
+  - **Per business**, in the workbook's `Company` sheet: anything about how the business works (features on/off,
+    PIN locks, pay rules). It travels with the workbook.
+  - **Per PC**, in `App.settings`: anything about this computer (printer names, window size, theme, recent
+    files, backup folder).
+- **MUST** — tests and check scripts never write the real settings file or open the owner's real workbooks.
+  Use temp folders, and stub `Settings.save` or point `TIMEBOOKS_SETTINGS_DIR` and `APPDATA` at a temp
+  folder.
+
+### 4.7 Dates and the workbook year
+
+- **MUST** — one workbook is one year. Anything dated (a sale, a check, an expense) checks that the date falls in
+  `book.company.year`. Anything automatic that can't save (e.g. a receipt printed in January with last year's
+  workbook open) tells the user plainly how to record it. It must never drop the item with only a status line
+  *(1.7)*.
+- **SHOULD** — use "today if it's in the workbook's year, else Dec 31" as the default date in a dialog.
+
+### 4.8 Errors and logging
+
+- **MUST** — no bare `except:`. `except Exception` only at a boundary (a thread, an `after()` loop, a call into
+  Windows), with `log.exception(...)` and a message the user can act on.
+- **SHOULD** — expected problems (a file in use, a printer gone) get a plain message saying what to do. They
+  don't get a traceback.
+
+### 4.9 Words the user sees
+
+- **MUST** — public text (README, roadmap, release notes, any message in the app) never mentions the app's old name
+  or that it was renamed.
+- **SHOULD** — plain words for a small-business owner: "the receipt printer", "Save this sale?", "Skip". Messages
+  say what happened and what to do next.
+
+---
+
+## 5. Style
+
+- Python 3.15, `from __future__ import annotations` first in every module, lines up to **120** characters.
+- Every module starts with a docstring: what it's for, the version it arrived in, and its rules as a short bullet
+  list. Read it before changing the module, and update it when the rules change.
+- Docstrings and comments explain *why* and the business rule, not what the next line does.
+- Names: `snake_case` functions, `PascalCase` classes, `UPPER_CASE` constants; tabs are `ui/<area>_tab.py` with
+  class `<Area>Tab`; dialogs end in `Dialog`; IDs are a letter plus zero-padded digits (`S00001`).
+- Imports: stdlib, then third-party, then `from .. import (...)` in **one** grouped statement per package level.
+  Import modules (`from .. import sales`) rather than many names, except shared constants and the most-used
+  helpers.
+- Keep functions short enough to read in one screen; split by step, not by line count.
+- Dead code, unused imports and commented-out code are removed, not left behind.
+
+## 6. Tests and checks
+
+- **MUST** — every layer-2 rule has a `unittest` test in `tests/test_<area>.py`, with temp workbooks only. Run
+  everything with `.venv\Scripts\python -m unittest discover -s tests` before a commit; all tests pass.
+- **MUST** — a bug fix comes with a test that fails without the fix, where the code can be tested without a window.
+- **SHOULD** — code that talks to Windows is split so its logic (e.g. `JobTracker`) can be tested with plain lists,
+  and the thin `ctypes` part is checked once against the real thing (e.g. a print job sent to "Microsoft Print to
+  PDF").
+- **MUST** — before a release, dialogs are driven the way a person uses them, through `ok()` / `cancel()` in a
+  test script. A test-launched TimeBooks is stopped by its process ID, never by name (the owner's copy may be
+  open).
+
+## 7. Known debt (don't add to it)
+
+| ID | Where | What | The fix |
+|---|---|---|---|
+| D1 | `expenses`, `advances`, `money`, `repairs`, `sales`, `vendors`, `storage` (10 functions) | Ten copies of `next_*_id` (highest number + 1, zero-padded) | One `models.next_id(prefix, existing_ids, width)`; the area functions call it |
+| D2 | `ui/accounts_tab`, `ui/jobs_tab`, `ui/sales_tab` | The same `_changed(msg)` three times | A small tab base or mixin in `ui/common.py` |
+| D3 | `checks.py` used by `sales`, `statements`, `vendor_payments` | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
+| D4 | `checks._dec`, `calc._dec` | Two "anything to Decimal" helpers | One public `calc.to_decimal` |
+| D5 | about 49 places | `Decimal("0")` written out | `calc.ZERO` |
+| D6 | `ui/common.is_salaried`, `pay_kind`, `salary_amount_text` | Pay rules living in the window layer | Move the rule to `calc`; keep only the wording in `ui/common` |
+| D7 | `ui/common.documents_dir` | A one-line wrapper of `paths.documents_dir` | Call `paths.documents_dir` directly |
+
+## 8. Lessons learned
+
+| When | What happened | Rule it gave |
+|---|---|---|
+| 1.3.0 | Every expense-form save failed: the caller read the dialog's widgets after `show()` | 4.3 never read widgets after `show()` |
+| 1.3.0 | A receipt file could be moved before the save that could still be cancelled | 4.1 nothing irreversible before the last fallible step |
+| 1.6 | With Repair Orders locked and Expenses not, the "tag to a repair order" list shows customer names (found in review, still open for the owner to decide) | 4.2 lists mustn't leak locked data |
+| 1.6 | Repair order hours plus job profit gave away a flat-rate pay rate | 4.2 a lock covers anything a rate can be worked out from |
+| 1.7 | The receipt pop-up could open under File > Open; `grab_current()` doesn't see Windows dialogs | 4.4 `app_busy` before any uninvited pop-up |
+| 1.7 | A failed print-queue read looked like an empty queue, so old jobs popped up again | 4.5 a failed call means "unknown", not "empty" |
+| 1.7 | A failed wait handle could spin a CPU core | 4.4 no busy loops; fall back on failure |
+| 1.7 | One exception in a pop-up stopped every later pop-up | 4.4 `after()` loops reschedule in `finally` |
+| 1.7 | A workbook cell typed as "Infinity" stopped a tab from drawing | 3 unreadable numbers load as 0 |

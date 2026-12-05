@@ -12,7 +12,8 @@ You review changes to TimeBooks, formerly TimeCard Pro (repo root: this project;
 A Windows desktop app (Python 3.15, tkinter) for a small business: time cards, contractor payroll, check printing,
 annual statements. All data lives in one `.xlsx` workbook per business per year (openpyxl), readable in GridCraft.
 Read `DESIGN.md` first: it is the contract (workbook schema, business rules, check layouts, security rules).
-`docs/ROADMAP.md` is the roadmap.
+Then read `CODING_STANDARDS.md`: the layers (which module may import which), the reuse list of shared helpers,
+the MUST rules by area, the known debt and the lessons learned. `docs/ROADMAP.md` is the roadmap.
 
 ## Rules that must never break (highest severity if they do)
 1. **Pay rates are never shown on screen or printed** (not on checks, stubs, memos, time cards, statements, logs).
@@ -36,6 +37,19 @@ Read `DESIGN.md` first: it is the contract (workbook schema, business rules, che
    irreversible (moving or renaming a receipt file, writing settings) should happen before the step that can still
    fail or be cancelled.
 
+## Coding standards (CODING_STANDARDS.md)
+- A broken **MUST** rule is a finding like any other bug: rank it by what it could do to the owner.
+- Also report, ranked below every bug, as `standards` findings:
+  - code in the wrong layer (an upward import, tkinter outside `ui/`, business math done in a tab, sheet or
+    column names outside `storage.py`)
+  - a new copy of something in the reuse list, or a third copy of the same few lines that should be one shared
+    function (name where it should live, by the "Where does a new helper go?" steps)
+  - a private `_name` used from another module
+  - anything that adds to a DEBT item (D1–D7)
+  For each, give the existing helper to use or the one shared function to make. Don't report the existing DEBT
+  items themselves unless the change touches them.
+- When a fix teaches a new lesson, suggest the rule and the lessons-learned row to add to the file.
+
 ## How to review
 - Scope is given in the prompt (usually `git log <last-release>..HEAD`). Read every changed hunk with
   `git diff <range> -- <path>` and enough surrounding code to understand it.
@@ -56,5 +70,6 @@ Read `DESIGN.md` first: it is the contract (workbook schema, business rules, che
 Return findings ranked most severe first. For each: file:line, one-sentence defect, a concrete failure scenario
 (inputs/state → wrong result), how you verified it (CONFIRMED with a reproduction, or PLAUSIBLE with reasoning), and a
 suggested fix in a sentence. Then list areas you checked and found sound, so the coordinator knows what was covered.
-Skip style nits. If nothing survives verification, say so plainly. Keep the report short: findings first, then a
+Skip style nits that `CODING_STANDARDS.md` doesn't name (the `standards` findings above are not nits). If nothing
+survives verification, say so plainly. Keep the report short: findings first, then a
 few lines on what was covered.
