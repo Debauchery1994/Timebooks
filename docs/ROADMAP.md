@@ -29,11 +29,11 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.5 | **Accounts tab**: balances from an opening balance, money in and out (deposits, owner draws and contributions, loans, transfers; owner and loan money kept out of profit and loss), monthly reconcile against the bank statement; **close a month or year**; **change history** for every money edit; split one expense across categories; **cash advances** to employees, paid back a set amount per check; **restore from backup**, encrypted backups for cloud folders, and a check between the PC and USB copies of a workbook; a faded picture on blank check stock; add a vendor while writing a vendor check |
 | 1.6 | **Year end**: a checklist for reconciling December, closing the books, annual statements and 1099 totals, the new year's workbook and a backup; reconcile from the bank's statement file; a notice when the last backup is getting old; **Repair orders** with each job's cost and what it brought in, **flat-rate workers** paid for book hours, a sales tax percent on each repair order; **PTO balances** for the people who get PTO; **Pay & Checks**: pay one person at a time, checks calculated when the tab opens, leave out or reprint someone already paid; W-9 and contact details with tax ID numbers stored encrypted; **Sales** from customer receipts and a **sales tax report** by month, quarter or year |
 | 1.6.1 | One PIN entry opens every locked tab for 20 minutes, whichever tab you're on |
+| 1.7 | **Dashboard**: revenue, expenses, payroll and profit by day, week, month or year, and hours worked, missed days and full weeks per person; **"Save this sale?"** when a receipt prints, filled in from the invoice PDF, with the credit card total; **Unpaid leave** and **No call no show** day types (unpaid days come off a salaried check); everything reachable at the largest text size |
 
 ## Coming next
 
-### 1.7 — Reports and taxes
-- Import sales from the billing software's PDF, reviewed before saving
+### 1.8 — Reports and taxes
 - Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
