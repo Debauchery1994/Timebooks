@@ -28,6 +28,20 @@ class JobTrackerTests(unittest.TestCase):
         t.new_in_queue([])                                   # printed and gone
         self.assertEqual(t.new_in_queue([(2, "C")]), [(2, "C")])
 
+    def test_a_queue_that_cant_be_read_at_the_start_is_learned_later_not_offered(self):
+        t = rw.JobTracker()
+        t.start(None)
+        self.assertEqual(t.new_in_queue([(1, "From before watching")]), [])
+        self.assertEqual(t.new_in_queue([(1, "From before watching"), (2, "New")]), [(2, "New")])
+
+    def test_switching_from_notices_to_polling_offers_only_what_wasnt_offered(self):
+        t = rw.JobTracker()
+        t.start([(1, "From before")])
+        self.assertEqual(t.new_in_notice([(2, "Offered")]), [(2, "Offered")])
+        # notices stop; the first look at the queue finds a job added in between
+        self.assertEqual(t.new_in_queue([(1, "From before"), (2, "Offered"), (3, "In between")]),
+                         [(3, "In between")])
+
     def test_notices_count_each_job_once(self):
         t = rw.JobTracker()
         t.start([(3, "Queued before")])
@@ -97,7 +111,7 @@ class PrinterWatchTests(unittest.TestCase):
         self.assertEqual([j.job_id for j in got], [2, 3, 4])
 
     def test_notices_that_stop_working_fall_back_to_polling(self):
-        fake = _FakePrinter([[], [], [(9, "After")], [(9, "After")]], notices=[None])
+        fake = _FakePrinter([[], [(9, "After")], [(9, "After")]], notices=[None])
         got, _e = self._watch(fake)
         self.assertEqual(got, [rw.PrintJob("Receipts", 9, "After")])
 

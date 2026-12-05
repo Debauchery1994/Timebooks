@@ -21,9 +21,9 @@ The package is built in layers. A module may import from its own layer or the la
 
 | Layer | Modules | What belongs here | May import |
 |---|---|---|---|
-| 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, Windows bridges (`receipt_watch`, `receipts_ocr`) | Dataclasses; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
-| 1. Core math | `calc` | Money (`ZERO`, `CENT`, `money`, `fmt_money`), time and hours, pay, amount in words | layer 0 |
-| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, Windows bridges (`receipt_watch`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
+| 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
+| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
 | 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
 | 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
@@ -34,6 +34,9 @@ Rules:
   tests and scripts with no window.
 - **MUST** — a layer-2 module imports `TimecardBook` only for type hints (`if TYPE_CHECKING:`). It receives the book
   as an argument; it never loads or saves a workbook itself.
+- **MUST** — a layer-2 module's `render_*` function (layer 4 work) imports the PDF engine *inside the function*
+  (`from . import checks as ck`), never at the top of the module, so the business rules load without it. Today
+  `sales.render_tax_report` does this; the private helpers it uses are DEBT D3.
 - **MUST** — sheet names, column headers and cell formats live in `storage.py` only.
 - **SHOULD** — the window doesn't do the math. A total, balance, due date or "is this allowed" check that a tab
   works out goes in the layer-2 module for that area, where it can be tested. The tab calls it and shows the
@@ -64,8 +67,9 @@ Put it in the **lowest layer that every caller can import**:
 - **SHOULD** — the rule of three. The second copy of a few lines is a warning sign; the third copy must become one
   shared function, in the layer chosen by section 1. That covers repeated blocks of logic, and also repeated
   wording that must stay the same, such as a status message used by several tabs.
-- **SHOULD** — constants have one home. `ZERO` and `CENT` live in `calc` (`from .calc import ZERO` or
-  `calc.ZERO`, either is fine); never write `Decimal("0")` or define a new `ZERO`. Other shared constants sit
+- **MUST** — constants have one home. `ZERO` and `CENT` are defined in `models` (the bottom layer, so `models`
+  itself can use them) and re-exported by `calc`: use `from .calc import ZERO` or `calc.ZERO` (layer 0 modules:
+  `from .models import ZERO`). Never write `Decimal("0")` / `Decimal("0.01")` or define another `ZERO`. Other shared constants sit
   beside the code that owns their meaning (`sales.PAID_BY`, `pin.PIN_UNLOCK_SECONDS`).
 - **SHOULD** — repeated layout becomes data plus a loop, not copy-pasted blocks. Example: the label/entry rows in
   `SaleDialog.body` use one `row()` helper.
@@ -89,7 +93,7 @@ Put it in the **lowest layer that every caller can import**:
 | Lock a tab behind the PIN | mix in `ui.pin.PinLockable` and set `pin_key`, `pin_what`, `pin_purpose` |
 | Table look, scrolling, wrapping rows | `ui.common.style_tree`, `ScrollFrame`, `FlowFrame` |
 | Open a made file; safe file names | `ui.common.open_file`, `ui.common.safe_filename` |
-| Is the app waiting on the user? | `ui.common.app_busy(root)` (see 4.5) |
+| Is the app waiting on the user? | `ui.common.app_busy(root)` (see 4.4) |
 | Per-PC settings | `App.settings` (`ui.common.Settings`); paths stored with `paths.store_path` / `resolve_path` |
 | Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir` |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
@@ -129,8 +133,8 @@ When you add a shared helper, add it to this list in the same change.
   tax ID numbers stay masked.
 - **MUST** — a locked tab shows nothing and can't be reached with the keyboard. Any new way into a locked area
   (a pop-up, a shortcut, a search, a report) either asks for the PIN or is *add-only and reveals nothing*. The
-  receipt pop-up is the example: it can add a sale while Sales is locked, but it shows no customer list and no
-  details of other sales *(1.7)*.
+  receipt pop-up is the example: it can add a sale while Sales is locked, but it shows no customer list, and its
+  checks and messages don't confirm what's there (no "receipt #N is already recorded") *(1.7)*.
 - **MUST** — a list or hint in an unlocked area mustn't leak a locked area's data. Example: customer names
   from Repair Orders showing on an expense.
 
@@ -213,9 +217,9 @@ When you add a shared helper, add it to this list in the same change.
 - Docstrings and comments explain *why* and the business rule, not what the next line does.
 - Names: `snake_case` functions, `PascalCase` classes, `UPPER_CASE` constants; tabs are `ui/<area>_tab.py` with
   class `<Area>Tab`; dialogs end in `Dialog`; IDs are a letter plus zero-padded digits (`S00001`).
-- Imports: stdlib, then third-party, then `from .. import (...)` in **one** grouped statement per package level.
-  Import modules (`from .. import sales`) rather than many names, except shared constants and the most-used
-  helpers.
+- Imports: stdlib, then third-party, then the package's own. Modules come in **one** grouped
+  `from .. import (...)` statement per package level (`from .. import calc, money, sales`). Shared constants and
+  the most-used helpers may be imported by name on their own line just above it (`from ..calc import ZERO`).
 - Keep functions short enough to read in one screen; split by step, not by line count.
 - Dead code, unused imports and commented-out code are removed, not left behind.
 
@@ -239,7 +243,7 @@ When you add a shared helper, add it to this list in the same change.
 | D2 | `ui/accounts_tab`, `ui/jobs_tab`, `ui/sales_tab` | The same `_changed(msg)` three times | A small tab base or mixin in `ui/common.py` |
 | D3 | `checks.py` used by `sales`, `statements`, `vendor_payments` | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
 | D4 | `checks._dec`, `calc._dec` | Two "anything to Decimal" helpers | One public `calc.to_decimal` |
-| D5 | about 49 places | `Decimal("0")` written out | `calc.ZERO` |
+| D5 | — | Paid off in 1.7: `Decimal("0")` was written out in about 49 places | (done: `ZERO` / `CENT` in `models`) |
 | D6 | `ui/common.is_salaried`, `pay_kind`, `salary_amount_text` | Pay rules living in the window layer | Move the rule to `calc`; keep only the wording in `ui/common` |
 | D7 | `ui/common.documents_dir` | A one-line wrapper of `paths.documents_dir` | Call `paths.documents_dir` directly |
 
@@ -256,3 +260,4 @@ When you add a shared helper, add it to this list in the same change.
 | 1.7 | A failed wait handle could spin a CPU core | 4.4 no busy loops; fall back on failure |
 | 1.7 | One exception in a pop-up stopped every later pop-up | 4.4 `after()` loops reschedule in `finally` |
 | 1.7 | A workbook cell typed as "Infinity" stopped a tab from drawing | 3 unreadable numbers load as 0 |
+| 1.7 | With Sales locked, the pop-up's "receipt #N is already recorded" question told whether a number was in the locked tab | 4.2 an add-only path's messages mustn't confirm or echo locked data |

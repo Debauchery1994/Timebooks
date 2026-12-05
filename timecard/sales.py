@@ -37,6 +37,12 @@ def next_sale_id(items: list[Sale]) -> str:
     return f"S{max(nums, default=0) + 1:05d}"
 
 
+def default_sale_date(year: int, today: date | None = None) -> date:
+    """The date a new sale starts on: today when it's in the workbook's year, else Dec 31 of that year."""
+    today = today or date.today()
+    return today if today.year == year else date(year, 12, 31)
+
+
 def same_number(items: list[Sale], number: str, but: str = "") -> Sale | None:
     """The sale already recorded with this receipt number (not counting sale `but`), or None."""
     key = number.strip().lower()

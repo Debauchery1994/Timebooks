@@ -35,6 +35,10 @@ def _book() -> TimecardBook:
 
 
 class SalesTests(unittest.TestCase):
+    def test_default_sale_date(self):
+        self.assertEqual(sales.default_sale_date(2026, date(2026, 5, 3)), date(2026, 5, 3))
+        self.assertEqual(sales.default_sale_date(2025, date(2026, 1, 2)), date(2025, 12, 31))
+
     def test_periods(self):
         self.assertEqual(sales.period_range(2026, "Month", 2), (date(2026, 2, 1), date(2026, 2, 28)))
         self.assertEqual(sales.period_range(2026, "Quarter", 4), (date(2026, 10, 1), date(2026, 12, 31)))

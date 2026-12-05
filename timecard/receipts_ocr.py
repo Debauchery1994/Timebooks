@@ -38,6 +38,8 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from .models import CENT, ZERO
+
 __all__ = [
     "OcrUnavailableError", "ReceiptReadError", "OcrWord", "OcrLine", "OcrResult", "Field", "LineItem",
     "ReceiptFields", "IMAGE_SUFFIXES", "PDF_SUFFIXES", "ocr_available", "ocr_backend", "ocr_image",
@@ -49,7 +51,6 @@ PDF_SUFFIXES = {".pdf"}
 
 HIGH = "high"
 LOW = "low"
-CENT = Decimal("0.01")
 
 
 class ReceiptReadError(Exception):
@@ -1041,7 +1042,7 @@ def extract_fields(ocr_text_lines: Sequence[str] | str | OcrResult, *, known_ven
             for t in taxes:
                 if t[3].index not in [d[3].index for d in distinct]:
                     distinct.append(t)
-            value = _quantize(sum((t[0] for t in distinct), Decimal("0")))
+            value = _quantize(sum((t[0] for t in distinct), ZERO))
             shaky = any(t[2] for t in distinct)
             result.tax = _field(value, not shaky, distinct[0][1],
                                 "sum of several tax lines" if len(distinct) > 1 else "")
@@ -1177,7 +1178,7 @@ def extract_fields(ocr_text_lines: Sequence[str] | str | OcrResult, *, known_ven
         items.append(LineItem(re.sub(r"\s+", " ", desc), amount, HIGH if confident else LOW, ln.raw, ln.index))
     result.items = items
     if items:
-        item_sum = _quantize(sum((i.amount for i in items), Decimal("0")))
+        item_sum = _quantize(sum((i.amount for i in items), ZERO))
         target = result.subtotal.value if result.subtotal.found else None
         if target is None and result.total.found and not result.tax.found:
             target = result.total.value

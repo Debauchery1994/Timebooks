@@ -11,10 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from .models import Company, Employee, HoursSummary, PayrollRecord, TimeEntry, YtdTotals
-
-CENT = Decimal("0.01")
-ZERO = Decimal("0")
+from .models import CENT, ZERO, Company, Employee, HoursSummary, PayrollRecord, TimeEntry, YtdTotals
 
 PAY_PERIODS = ("Weekly", "Biweekly", "Semimonthly", "Monthly")
 WEEK_STARTS = ("Monday", "Sunday")

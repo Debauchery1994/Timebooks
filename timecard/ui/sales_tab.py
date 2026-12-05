@@ -23,7 +23,8 @@ class SaleDialog(ModalDialog):
 
     from_receipt: opened by the receipt pop-up (a receipt was just printed): titled "Save this sale?", with Save /
     Skip, and kept above the browser it was printed from. private: the Sales tab is locked by the PIN, so the dialog
-    can add this sale but shows nothing about the others (no customer list, no details of a matching receipt)."""
+    can add this sale but shows nothing about the others (no customer list, and no "already recorded" question,
+    which would tell whether a receipt number is in the locked tab)."""
 
     def __init__(self, master, book, sale: Sale, from_receipt: bool = False, private: bool = False):
         self.book, self.sale = book, sale
@@ -124,11 +125,12 @@ class SaleDialog(ModalDialog):
                 self.book, self.sale.sale_date):
             messagebox.showwarning("Sale", money.closed_message(self.book), parent=self)
             return False
-        twin = sales.same_number(self.book.sales, number, but=self.sale.sale_id)
-        seen = ("" if twin is None or self.private
-                else f" ({twin.sale_date:%m/%d/%Y}, {twin.customer}, {fmt_money(twin.total)})")
+        # with Sales locked, even "this number is already recorded" would tell what's in the locked tab: save
+        # without asking (the owner sees both on the Sales tab and can delete one)
+        twin = None if self.private else sales.same_number(self.book.sales, number, but=self.sale.sale_id)
         if twin is not None and not messagebox.askyesno(
-                "Sale", f"Receipt #{number} is already recorded{seen}. Record it again anyway?", parent=self):
+                "Sale", f"Receipt #{number} is already recorded ({twin.sale_date:%m/%d/%Y}, {twin.customer}, "
+                f"{fmt_money(twin.total)}). Record it again anyway?", parent=self):
             return False
         self.result = Sale(self.sale.sale_id, d, number, self.w["customer"].get().strip(), calc.money(amount),
                            calc.money(taxable), calc.money(tax), self.w["paid"].get() or "Card",
@@ -289,8 +291,7 @@ class SalesTab(PinLockable, ttk.Frame):
     def add(self) -> None:
         if self.book is None or self.locked:
             return
-        today = date.today()
-        d = today if today.year == self.book.company.year else date(self.book.company.year, 12, 31)
+        d = sales.default_sale_date(self.book.company.year)
         r = SaleDialog(self, self.book, Sale(sales.next_sale_id(self.book.sales), d)).show()
         if r is not None:
             self.book.sales.append(r)
@@ -312,7 +313,11 @@ class SalesTab(PinLockable, ttk.Frame):
 
     def receipt_printed(self) -> None:
         """A receipt was printed: ask whether to save it as a sale (today's date). It's add-only, so it works when
-        the tab is locked too, without showing anything about other sales."""
+        the tab is locked too, without showing anything about other sales.
+
+        Only when today is in the open workbook's year. Unlike New Sale it never falls back to Dec 31: a receipt
+        printed today is today's sale, so with last year's workbook still open in January, or next year's opened
+        early in December, it says which workbook to open instead of saving it under the wrong year."""
         book = self.book
         if book is None or not book.company.use_sales:
             return
@@ -320,7 +325,7 @@ class SalesTab(PinLockable, ttk.Frame):
         top = self.app
         if top.state() == "iconic":
             top.deiconify()
-        if today.year != book.company.year:   # e.g. January with last year's workbook still open: say so out loud
+        if today.year != book.company.year:   # say so out loud: never only a status line
             top.lift()
             top.focus_force()
             messagebox.showwarning(

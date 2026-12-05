@@ -5,6 +5,11 @@ from dataclasses import dataclass, field
 from datetime import date, time
 from decimal import ROUND_HALF_UP, Decimal
 
+# The two money constants live here, at the bottom of the package, so every module (models too) can share
+# them; calc re-exports them.
+ZERO = Decimal("0")
+CENT = Decimal("0.01")
+
 
 @dataclass
 class Company:
@@ -121,7 +126,7 @@ class Employee:
     # Hourly | Salary | Owner (no payroll checks; expenses and mileage on their account) | Flat rate (1.6: paid only
     # for work done: book hours on repair orders x pay_rate; clock hours are tracked but not paid)
     pay_type: str = "Hourly"
-    pay_rate: Decimal = Decimal("0")  # stored in workbook only; never shown in the GUI
+    pay_rate: Decimal = ZERO  # stored in workbook only; never shown in the GUI
     active: bool = True
     notes: str = ""
     # Salary only: what pay_rate means. "Annual" = yearly salary (each check is a share of it);
@@ -130,11 +135,11 @@ class Employee:
     clock_pin: str = ""        # 4-digit phone clock-in PIN, stored hashed (timeclock.hash_clock_pin); "" = none
     w9_on_file: bool = False   # a signed W-9 is on file (kept on paper; no tax IDs stored here)
     w9_date: date | None = None
-    advance_per_check: Decimal = Decimal("0")   # taken off each paycheck until cash advances are paid back (1.5)
+    advance_per_check: Decimal = ZERO   # taken off each paycheck until cash advances are paid back (1.5)
     hire_date: date | None = None               # PTO starts after the waiting period from this date (1.6)
-    pto_allowance_hours: Decimal = Decimal("0")  # PTO hours this person is given a year; 0 = they don't get PTO
+    pto_allowance_hours: Decimal = ZERO  # PTO hours this person is given a year; 0 = they don't get PTO
     # Flat rate only: the negotiated hourly rate PTO is paid at (0 = PTO unpaid). Never shown, like pay_rate.
-    pto_rate: Decimal = Decimal("0")
+    pto_rate: Decimal = ZERO
     # W-9 details and contact (1.6). The tax ID itself is only ever stored encrypted (taxid.py): tin_enc, plus its
     # last 4 digits to tell people apart. Never shown in full without the tax ID password, never exported.
     legal_name: str = ""          # on the W-9, when it differs from the name above
@@ -196,26 +201,26 @@ class PayrollRecord:
     period_end: date
     employee_id: str
     employee_name: str
-    regular_hours: Decimal = Decimal("0")
-    overtime_hours: Decimal = Decimal("0")
-    regular_pay: Decimal = Decimal("0")
-    overtime_pay: Decimal = Decimal("0")
-    gross_pay: Decimal = Decimal("0")
-    federal_tax: Decimal = Decimal("0")
-    state_tax: Decimal = Decimal("0")
-    social_security: Decimal = Decimal("0")
-    medicare: Decimal = Decimal("0")
-    other_deductions: Decimal = Decimal("0")
-    net_pay: Decimal = Decimal("0")
+    regular_hours: Decimal = ZERO
+    overtime_hours: Decimal = ZERO
+    regular_pay: Decimal = ZERO
+    overtime_pay: Decimal = ZERO
+    gross_pay: Decimal = ZERO
+    federal_tax: Decimal = ZERO
+    state_tax: Decimal = ZERO
+    social_security: Decimal = ZERO
+    medicare: Decimal = ZERO
+    other_deductions: Decimal = ZERO
+    net_pay: Decimal = ZERO
     memo: str = ""
     voided: bool = False
     # Paid time off (PTO / Holiday / Sick) on this check: the hours and, for hourly people, the pay for them (part
     # of gross_pay). Salaried checks record the hours with no extra pay.
-    leave_hours: Decimal = Decimal("0")
-    leave_pay: Decimal = Decimal("0")
+    leave_hours: Decimal = ZERO
+    leave_pay: Decimal = ZERO
     # Cash advance paid back out of this check (1.5): comes off the check amount like an adjustment, but not off the
     # pay (gross), so the 1099 total is unchanged. Voiding the check puts it back on what the person owes.
-    advance_repaid: Decimal = Decimal("0")
+    advance_repaid: Decimal = ZERO
 
 
 @dataclass
@@ -225,7 +230,7 @@ class Advance:
     advance_id: str
     employee_id: str
     advance_date: date
-    amount: Decimal = Decimal("0")
+    amount: Decimal = ZERO
     memo: str = ""
     carried_over: bool = False   # last year's unpaid balance, opening a new year's workbook (not advanced this year)
 
@@ -239,13 +244,13 @@ class RepairOrder:
     ro_number: str = ""          # the shop's repair order / invoice number
     customer: str = ""
     vehicle: str = ""
-    labor: Decimal = Decimal("0")
-    parts: Decimal = Decimal("0")
-    sales_tax: Decimal = Decimal("0")
+    labor: Decimal = ZERO
+    parts: Decimal = ZERO
+    sales_tax: Decimal = ZERO
     paid_by: str = "Card"        # Cash | Card | Check | Other
     memo: str = ""
     lines: list = field(default_factory=list)
-    tax_rate: Decimal = Decimal("0")   # % for this sale (0 = no tax); new ones start at the Company Settings rate
+    tax_rate: Decimal = ZERO   # % for this sale (0 = no tax); new ones start at the Company Settings rate
     tax_parts: bool = True             # what this sale's tax is charged on
     tax_labor: bool = False
 
@@ -262,9 +267,9 @@ class Sale:
     sale_date: date
     number: str = ""                   # the receipt / invoice number on the billing software's receipt
     customer: str = ""
-    amount: Decimal = Decimal("0")     # the sale before tax
-    taxable: Decimal = Decimal("0")    # the part of `amount` that was taxed
-    sales_tax: Decimal = Decimal("0")  # tax collected (owed to the state, not income)
+    amount: Decimal = ZERO     # the sale before tax
+    taxable: Decimal = ZERO    # the part of `amount` that was taxed
+    sales_tax: Decimal = ZERO  # tax collected (owed to the state, not income)
     paid_by: str = "Card"              # Card | Cash | Check | Other
     memo: str = ""
     source: str = ""                   # "" = typed in; else the file it was imported from
@@ -281,8 +286,8 @@ class Expense:
     expense_date: date
     vendor: str = ""
     category: str = ""
-    amount: Decimal = Decimal("0")     # total paid, tax included
-    tax: Decimal = Decimal("0")        # the tax part of `amount` (shown separately, not added)
+    amount: Decimal = ZERO     # total paid, tax included
+    tax: Decimal = ZERO        # the tax part of `amount` (shown separately, not added)
     payment_method: str = "Card"       # Cash | Card | Check | Bank transfer | Other
     check_number: int | None = None    # when paid by check
     memo: str = ""
@@ -329,7 +334,7 @@ class Account:
     name: str
     kind: str = "Checking"     # Checking | Savings | Credit card | Cash | Other
     last4: str = ""            # the last 4 digits only, to tell accounts apart (never the full number)
-    opening_balance: Decimal = Decimal("0")   # on Jan 1 of the workbook's year (1.5: balances start from it)
+    opening_balance: Decimal = ZERO   # on Jan 1 of the workbook's year (1.5: balances start from it)
     active: bool = True
 
 
@@ -343,7 +348,7 @@ class AccountEntry:
     entry_date: date
     account_id: str
     kind: str
-    amount: Decimal = Decimal("0")
+    amount: Decimal = ZERO
     memo: str = ""
     to_account_id: str = ""     # Transfer: the account the money went into
     person_id: str = ""         # Owner draw / contribution: which owner
@@ -357,7 +362,7 @@ class Reconciliation:
     date added up to the statement's ending balance."""
     account_id: str
     statement_date: date
-    statement_balance: Decimal = Decimal("0")
+    statement_balance: Decimal = ZERO
     finished: str = ""          # when it was finished, ISO date-time
 
 
@@ -368,7 +373,7 @@ class VendorPayment:
     check_date: date
     vendor_id: str
     payee: str                       # the vendor's name when the check was written
-    amount: Decimal = Decimal("0")
+    amount: Decimal = ZERO
     memo: str = ""
     expense_ids: str = ""            # the expenses this check paid, comma separated
     account_id: str = ""
@@ -384,13 +389,13 @@ class Trip:
     purpose: str = ""
     from_place: str = ""
     to_place: str = ""
-    miles: Decimal = Decimal("0")
-    rate: Decimal = Decimal("0")       # $ per mile when the trip was logged (the rate can change each year)
+    miles: Decimal = ZERO
+    rate: Decimal = ZERO       # $ per mile when the trip was logged (the rate can change each year)
     notes: str = ""
 
     @property
     def amount(self) -> Decimal:
-        return (self.miles * self.rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return (self.miles * self.rate).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 @dataclass
@@ -399,7 +404,7 @@ class Recurring:
     recurring_id: str
     vendor: str
     category: str = ""
-    amount: Decimal = Decimal("0")
+    amount: Decimal = ZERO
     payment_method: str = "Card"
     memo: str = ""
     every: str = "Monthly"             # Monthly | Quarterly | Yearly
@@ -411,23 +416,23 @@ class Recurring:
 @dataclass
 class YtdTotals:
     """Year-to-date totals for one employee, excluding voided checks."""
-    gross_pay: Decimal = Decimal("0")
-    federal_tax: Decimal = Decimal("0")
-    state_tax: Decimal = Decimal("0")
-    social_security: Decimal = Decimal("0")
-    medicare: Decimal = Decimal("0")
-    other_deductions: Decimal = Decimal("0")
-    net_pay: Decimal = Decimal("0")
-    hours: Decimal = Decimal("0")
+    gross_pay: Decimal = ZERO
+    federal_tax: Decimal = ZERO
+    state_tax: Decimal = ZERO
+    social_security: Decimal = ZERO
+    medicare: Decimal = ZERO
+    other_deductions: Decimal = ZERO
+    net_pay: Decimal = ZERO
+    hours: Decimal = ZERO
 
 
 @dataclass
 class HoursSummary:
-    regular: Decimal = Decimal("0")
-    overtime: Decimal = Decimal("0")
+    regular: Decimal = ZERO
+    overtime: Decimal = ZERO
     by_week: list[tuple[date, Decimal]] = field(default_factory=list)  # (week start, total hours)
     # Time off hours the company pays hourly people for (Company Settings); never part of regular/overtime.
-    paid_leave: Decimal = Decimal("0")
+    paid_leave: Decimal = ZERO
 
     @property
     def total(self) -> Decimal:

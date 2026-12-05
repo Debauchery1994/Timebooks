@@ -40,15 +40,22 @@ class JobTracker:
     whole queue (`new_in_queue`, polling) or the jobs Windows names in a notice (`new_in_notice`)."""
 
     def __init__(self) -> None:
-        self.seen: dict[int, None] = {}   # insertion-ordered, trimmed to REMEMBER
+        # insertion-ordered, trimmed to REMEMBER; None = not known yet (the queue couldn't be read at the start)
+        self.seen: dict[int, None] | None = {}
 
     def start(self, queue: list[tuple[int, str]] | None) -> None:
-        self.seen = dict.fromkeys(j for j, _d in queue or [])
+        self.seen = None if queue is None else dict.fromkeys(j for j, _d in queue)
 
     def new_in_queue(self, queue: list[tuple[int, str]] | None) -> list[tuple[int, str]]:
-        """Polling: what's queued now and wasn't last time. Only what's still queued is remembered (job numbers are
-        reused once a job is gone). A queue that couldn't be read (None) changes nothing."""
+        """Polling: what's queued now and hasn't been offered. Only what's still queued is remembered (job numbers
+        are reused once a job is gone). A queue that couldn't be read (None) changes nothing, and the first one read
+        after a start that couldn't read it is only learned: those jobs may be from before watching started.
+        Switching from notices to polling keeps what the notices offered, so nothing is offered twice and a job
+        added in between still counts."""
         if queue is None:
+            return []
+        if self.seen is None:
+            self.seen = dict.fromkeys(j for j, _d in queue)
             return []
         fresh = [(j, d) for j, d in sorted(queue) if j not in self.seen]
         self.seen = dict.fromkeys(j for j, _d in queue)
@@ -57,6 +64,8 @@ class JobTracker:
     def new_in_notice(self, jobs: list[tuple[int, str]]) -> list[tuple[int, str]]:
         """Notices: the jobs named that haven't been offered yet (a notice can repeat a job, e.g. when its name is
         set after it was added, or on a full refresh)."""
+        if self.seen is None:   # notices only name jobs added since watching started
+            self.seen = {}
         fresh = []
         for j, d in jobs:
             if j not in self.seen:
@@ -195,9 +204,14 @@ class _Printer:
         self.change = ch
         return True
 
+    def _check(self, ok, what: str) -> None:
+        """Clean-up calls can't do anything useful when they fail; say so in the log."""
+        if not ok:
+            log.warning("Receipt pop-up: %s failed (Windows error %s)", what, self.ctypes.get_last_error())
+
     def stop_notices(self) -> None:
         if self.change is not None:
-            self.ws.FindClosePrinterChangeNotification(self.change)
+            self._check(self.ws.FindClosePrinterChangeNotification(self.change), "closing job notices")
             self.change = None
 
     def wait_notice(self, seconds: float) -> list[tuple[int, str]] | None:
@@ -234,12 +248,12 @@ class _Printer:
                     jobs[d.Id] = ctypes.wstring_at(p) if p else jobs.get(d.Id, "")
             return sorted(jobs.items()), bool(head.Flags & PRINTER_NOTIFY_INFO_DISCARDED)
         finally:
-            self.ws.FreePrinterNotifyInfo(info)
+            self._check(self.ws.FreePrinterNotifyInfo(info), "freeing a job notice")
 
     def close(self) -> None:
         self.stop_notices()
         if self.h:
-            self.ws.ClosePrinter(self.h)
+            self._check(self.ws.ClosePrinter(self.h), "closing the printer")
             self.h = self.w.HANDLE()
 
 
@@ -295,8 +309,7 @@ class PrinterWatch:
                         log.warning("Receipt pop-up: job notices stopped; checking the queue every second")
                         p.stop_notices()
                         notices = False
-                        tracker.start(p.queue())
-                        continue
+                        continue   # the next look compares the queue with what the notices already offered
                     fresh = tracker.new_in_notice(named)
                 else:
                     self._stop.wait(POLL_SECONDS)
