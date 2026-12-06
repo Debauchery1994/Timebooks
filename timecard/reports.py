@@ -296,7 +296,7 @@ def sales_report(book: "TimecardBook", kind: str, n: int) -> SalesReport:
     return r
 
 
-def _render(book: "TimecardBook", out_path: str | Path, title: str, start: date, end: date, story: list) -> Path:
+def render_story(book: "TimecardBook", out_path: str | Path, title: str, start: date, end: date, story: list) -> Path:
     from . import checks as ck
     out = ck._prep_out(out_path)
     doc = ck._doc(out, _letter(), title)
@@ -311,21 +311,22 @@ def _letter():
     return letter
 
 
-def _table(book: "TimecardBook", rows: list[list], widths: list[float], text_cols: int = 1):
+def pdf_table(book: "TimecardBook", rows: list[list], widths: list[float], text_cols: int = 1, total_row: bool = True):
     """A report table: brand-coloured header, the first `text_cols` columns left and the numbers after them right,
-    bold total row."""
+    and (unless not `total_row`) a bold total row."""
     from reportlab.lib.units import inch
     from reportlab.platypus import Table, TableStyle
 
     from . import checks as ck
     t = Table(rows, colWidths=[w * inch for w in widths], repeatRows=1)
-    extra = [("ALIGN", (text_cols, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-             ("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 9), ("LINEABOVE", (0, -1), (-1, -1), 0.8, ck.INK)]
+    extra = [("ALIGN", (text_cols, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
+    if total_row:
+        extra += [("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 9), ("LINEABOVE", (0, -1), (-1, -1), 0.8, ck.INK)]
     t.setStyle(TableStyle(ck._table_style(book.company) + extra))
     return t
 
 
-def _styles():
+def pdf_styles():
     from reportlab.lib.styles import ParagraphStyle
 
     from . import checks as ck
@@ -334,13 +335,16 @@ def _styles():
     return head, note
 
 
-def _name(text: str):
+def pdf_cell(text: str, grey: bool = False):
     """A vendor or customer name in a table cell: wraps when long; & < > shown as typed (A&B Auto)."""
     from html import escape
 
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph
-    return Paragraph(escape(text), ParagraphStyle("cell", fontName="Helvetica", fontSize=9, leading=11))
+
+    from . import checks as ck
+    style = ParagraphStyle("cell", fontName="Helvetica", fontSize=9, leading=11, textColor=ck.GREY if grey else ck.INK)
+    return Paragraph(escape(text), style)
 
 
 def _share(part: Decimal, whole: Decimal) -> str:
@@ -355,37 +359,37 @@ def render_spending(book: "TimecardBook", out_path: str | Path, kind: str, n: in
     from . import checks as ck
     r = spending(book, kind, n)
     m, d = ck._money, ck._date
-    head, note = _styles()
+    head, note = pdf_styles()
     plural = lambda k: f"{k} expense{'s' * (k != 1)}"
     story = [Paragraph(f"Total spent: {m(r.total)} ({plural(r.count)})", head), Spacer(1, 0.1 * inch),
              Paragraph("By category", head)]
     rows = [["Category", "Expenses", "Amount", "Share"]]
-    rows += [[_name(c.name), c.count, m(c.amount), _share(c.amount, r.total)] for c in r.categories]
+    rows += [[pdf_cell(c.name), c.count, m(c.amount), _share(c.amount, r.total)] for c in r.categories]
     if not r.categories:
         rows.append(["No expenses recorded", "", "", ""])
     rows.append(["Total", r.count, m(r.total), ""])
-    story.append(_table(book, rows, [3.8, 0.9, 1.3, 0.7]))
+    story.append(pdf_table(book, rows, [3.8, 0.9, 1.3, 0.7]))
 
     story += [Spacer(1, 0.2 * inch), Paragraph("By vendor", head)]
     rows = [["Vendor", "Mostly", "Expenses", "Last paid", "Amount", "Share"]]
-    rows += [[_name(v.name), _name(v.detail), v.count, d(v.last),
+    rows += [[pdf_cell(v.name), pdf_cell(v.detail), v.count, d(v.last),
               m(v.amount), _share(v.amount, r.total)] for v in r.vendors]
     if not r.vendors:
         rows.append(["No expenses recorded", "", "", "", "", ""])
     rows.append(["Total", "", r.count, "", m(r.total), ""])
-    story.append(_table(book, rows, [2.3, 1.4, 0.7, 0.9, 1.1, 0.6], text_cols=2))
+    story.append(pdf_table(book, rows, [2.3, 1.4, 0.7, 0.9, 1.1, 0.6], text_cols=2))
 
     if r.months:
         story += [Spacer(1, 0.2 * inch), Paragraph("By month", head)]
         rows = [["Month", "Expenses", "Amount"]] + [[mo.name, mo.count, m(mo.amount)] for mo in r.months]
         rows.append(["Total", r.count, m(r.total)])
-        story.append(_table(book, rows, [3.0, 1.2, 1.5]))
+        story.append(pdf_table(book, rows, [3.0, 1.2, 1.5]))
 
     story += [Spacer(1, 0.2 * inch), Paragraph(
         "Approved expenses on the day they were paid, the same as Profit &amp; Loss. Drafts (scans not reviewed yet) "
         "and sales tax paid to the state aren't counted; a split expense counts in each of its categories. Paychecks "
         "aren't here; vendor checks are, as expenses.", note)]
-    return _render(book, out_path, f"Spending  {r.name}", r.start, r.end, story)
+    return render_story(book, out_path, f"Spending  {r.name}", r.start, r.end, story)
 
 
 def render_sales_report(book: "TimecardBook", out_path: str | Path, kind: str, n: int) -> Path:
@@ -396,7 +400,7 @@ def render_sales_report(book: "TimecardBook", out_path: str | Path, kind: str, n
     from . import checks as ck
     r = sales_report(book, kind, n)
     m, d = ck._money, ck._date
-    head, note = _styles()
+    head, note = pdf_styles()
     story = [Paragraph(f"Sales before tax: {m(r.income)} ({r.count} sale{'s' * (r.count != 1)}); "
                        f"sales tax collected {m(r.sales_tax)}", head), Spacer(1, 0.1 * inch)]
     cols = ["Sales", "Before tax", "Sales tax", "Total"]
@@ -408,16 +412,16 @@ def render_sales_report(book: "TimecardBook", out_path: str | Path, kind: str, n
     if r.months:
         story.append(Paragraph("By month", head))
         rows = [["Month"] + cols] + [[mo.name] + nums(mo) for mo in r.months] + [total]
-        story += [_table(book, rows, [2.2, 0.8, 1.3, 1.1, 1.3]), Spacer(1, 0.2 * inch)]
+        story += [pdf_table(book, rows, [2.2, 0.8, 1.3, 1.1, 1.3]), Spacer(1, 0.2 * inch)]
 
     story.append(Paragraph("By customer", head))
     rows = [["Customer", "Last sale"] + cols]
-    rows += [[_name(c.name), d(c.last)] + nums(c)
+    rows += [[pdf_cell(c.name), d(c.last)] + nums(c)
              for c in r.customers]
     if not r.customers:
         rows.append(["No sales recorded", "", "", "", "", ""])
     rows.append([total[0], ""] + total[1:])
-    story += [_table(book, rows, [2.2, 0.9, 0.6, 1.1, 0.9, 1.1]), Spacer(1, 0.2 * inch)]
+    story += [pdf_table(book, rows, [2.2, 0.9, 0.6, 1.1, 0.9, 1.1]), Spacer(1, 0.2 * inch)]
 
     story.append(Paragraph("By how they paid", head))
     rows = [["Paid by"] + cols + ["Share"]]
@@ -425,10 +429,10 @@ def render_sales_report(book: "TimecardBook", out_path: str | Path, kind: str, n
     if not r.paid_by:
         rows.append(["No sales recorded", "", "", "", "", ""])
     rows.append(total + [""])
-    story.append(_table(book, rows, [2.0, 0.8, 1.2, 1.0, 1.2, 0.6]))
+    story.append(pdf_table(book, rows, [2.0, 0.8, 1.2, 1.0, 1.2, 0.6]))
 
     story += [Spacer(1, 0.2 * inch), Paragraph(
         "Sales on the day of the sale, the same as Profit &amp; Loss. Before tax is income; the sales tax collected "
         "is owed to the state, so it isn't. Customers with the same name in any capitals or spacing are added "
         "together.", note)]
-    return _render(book, out_path, f"Sales  {r.name}", r.start, r.end, story)
+    return render_story(book, out_path, f"Sales  {r.name}", r.start, r.end, story)

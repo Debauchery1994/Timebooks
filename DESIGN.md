@@ -568,3 +568,20 @@ stored (collect W-9s).
   by customer (same name in any capitals or spacing is one customer; "(no name)" when blank; last sale date) and by
   how they paid (Card, Cash, Check, Other, then anything else typed).
 - Nothing new in the workbook.
+
+## 1.9: Tax pack
+- Dashboard > **Tax Pack…** (`taxpack.py`): the workbook's year as a folder `<Company> Tax Pack <year>` in the output
+  folder (made again = files replaced), then the folder opens:
+  - **Tax Pack Summary <year>.pdf**: "Before handing this over" (unreviewed scanned expenses, books not closed through
+    Dec 31, 1099 vendors at or over the threshold with no W-9, categories that went to line 27a); income and
+    expenses on Schedule C lines; mileage; vendors who get a 1099; what's in the folder.
+  - **Tax Pack <year>.xlsx**: Summary (line, category, amount), Expenses (every counted expense part with its line),
+    Sales by month, Vendor 1099, Mileage.
+  - Profit and Loss, Spending and (if there were sales) Sales PDFs for the year, and the Annual Statements PDF and
+    Excel, which are left out while the Employees tab is locked (they show what each person was paid).
+- Schedule C: line 1 = sales before tax. Each expense category goes on a line by its name (`taxpack.CATEGORY_LINES`:
+  the default categories, matched ignoring case, spacing, punctuation and "&" vs "and"); any other category goes to
+  line 27a "Other expenses" and is listed by name for the tax professional. Gross pay on payroll checks is shown on
+  line 11 (Contract labor) beside the Contract labor category: TimeBooks pays contractors, no W-2 payroll. Totals equal
+  the Profit & Loss (a test holds them). Mileage is listed (miles and the amount at the logged rates), not added in.
+  Line numbers are from the 2025 form. No tax ID numbers are written. Nothing new in the workbook.
