@@ -30,19 +30,12 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.6 | **Year end**: a checklist for reconciling December, closing the books, annual statements and 1099 totals, the new year's workbook and a backup; reconcile from the bank's statement file; a notice when the last backup is getting old; **Repair orders** with each job's cost and what it brought in, **flat-rate workers** paid for book hours, a sales tax percent on each repair order; **PTO balances** for the people who get PTO; **Pay & Checks**: pay one person at a time, checks calculated when the tab opens, leave out or reprint someone already paid; W-9 and contact details with tax ID numbers stored encrypted; **Sales** from customer receipts and a **sales tax report** by month, quarter or year |
 | 1.6.1 | One PIN entry opens every locked tab for 20 minutes, whichever tab you're on |
 | 1.7 | **Dashboard**: revenue, expenses, payroll and profit by day, week, month or year, and hours worked, missed days and full weeks per person; **"Save this sale?"** when a receipt prints, filled in from the invoice PDF, with the credit card total; **Unpaid leave** and **No call no show** day types (unpaid days come off a salaried check); everything reachable at the largest text size |
+| 1.8 | **The TimeBooks printer**: print a receipt to it and "Save this sale?" fills itself in, with the receipt printed on your receipt printer; **check a sales export** for sales that were missed; **Profit & loss** report by month, quarter or year; tables scroll sideways at large text; the Sales tab shows whether the receipt pop-up is on |
 
 ## Coming next
 
-### 1.8 — Sales that record themselves (built, being tried in the shop)
-- **The TimeBooks printer**: print a receipt to "Receipts (TimeBooks)" and TimeBooks prints it on your receipt
-  printer and asks "Save this sale?" with the figures already filled in, with no PDF to save first. Set up once per
-  PC with an administrator's OK; TimeBooks offers it the first time it opens
-- **Check a sales export**: compare your billing software's sales export with the Sales tab, and add any sale
-  that was missed, one at a time after you say yes
-- The log notes whether the receipt pop-up is on, so it's easy to see why one didn't appear
-
 ### 1.9 — Reports and taxes
-- Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
+- Spending by category and vendor; sales by month and customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
 - Equipment and assets list with purchase records, for depreciation and appraisals
