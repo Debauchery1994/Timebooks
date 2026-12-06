@@ -66,6 +66,7 @@ def fetch_latest(opener: Callable = urllib.request.urlopen) -> ReleaseInfo:
         with _get(API_URL, opener, "application/vnd.github+json") as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        exc.close()   # it holds GitHub's error reply open until closed
         if exc.code == 404:
             raise UpdateError("No published releases were found on GitHub yet.") from exc
         if exc.code in (403, 429):

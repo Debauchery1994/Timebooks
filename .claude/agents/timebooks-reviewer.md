@@ -55,7 +55,7 @@ the MUST rules by area, the known debt and the lessons learned. `docs/ROADMAP.md
   `git diff <range> -- <path>` and enough surrounding code to understand it.
 - For each suspected bug, **verify it** before reporting: trace the real call path, and where possible prove it with a
   small Python snippet run with `.venv\Scripts\python` (pure logic only: calc, storage, models with temp files).
-- Run the unit tests: `.venv\Scripts\python -m unittest discover -s tests` (from the repo root).
+- Run the unit tests: `.venv\Scripts\python tests\run.py --all` (from the repo root: the whole suite, as a release needs).
 - For rule 7, a quick sweep helps: `grep -n "\.show()" timecard/ui/*.py`, then read what each caller does with the
   dialog afterwards (only `result` and plain attributes set in `apply()` are safe). Report any widget read after
   `show()` as high severity: the action silently never completes for the owner.

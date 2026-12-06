@@ -245,8 +245,13 @@ When you add a shared helper, add it to this list in the same change.
 
 ## 6. Tests and checks
 
-- **MUST** — every layer-2 rule has a `unittest` test in `tests/test_<area>.py`, with temp workbooks only. Run
-  everything with `.venv\Scripts\python -m unittest discover -s tests` before a commit; all tests pass.
+- **MUST** — every layer-2 rule has a `unittest` test in `tests/test_<area>.py`, with temp workbooks only.
+- **SHOULD** — while working, run only what the change touches: `.venv\Scripts\python tests\run.py` runs the test
+  files that import a changed module or anything that uses it (a change to `models`, `calc`, `storage` or `paths`
+  runs everything), and names changed code no test covers (most of `ui/`), which gets checked in the app instead.
+  `tests\run.py sales reports` runs just those files.
+- **MUST** — before a commit, run everything (`tests\run.py --all`, about 16 seconds); all tests pass. A full run
+  prints no warnings: a test that leaves a file or connection open is fixed, not ignored.
 - **MUST** — a bug fix comes with a test that fails without the fix, where the code can be tested without a window.
 - **SHOULD** — code that talks to Windows is split so its logic (e.g. `JobTracker`) can be tested with plain lists,
   and the thin `ctypes` part is checked once against the real thing (e.g. a print job sent to "Microsoft Print to
