@@ -33,7 +33,15 @@ checks, and keeping track of what the business spends and takes in, all in one w
 
 ## Coming next
 
-### 1.8 — Reports and taxes
+### 1.8 — Sales that record themselves (built, being tried in the shop)
+- **The TimeBooks printer**: print a receipt to "Receipts (TimeBooks)" and TimeBooks prints it on your receipt
+  printer and asks "Save this sale?" with the figures already filled in, with no PDF to save first. Set up once per
+  PC with an administrator's OK; TimeBooks offers it the first time it opens
+- **Check a sales export**: compare your billing software's sales export with the Sales tab, and add any sale
+  that was missed, one at a time after you say yes
+- The log notes whether the receipt pop-up is on, so it's easy to see why one didn't appear
+
+### 1.9 — Reports and taxes
 - Profit & loss by month, quarter or year; spending by category and vendor; sales by month and customer
 - A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
 - Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
