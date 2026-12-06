@@ -31,6 +31,7 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.6.1 | One PIN entry opens every locked tab for 20 minutes, whichever tab you're on |
 | 1.7 | **Dashboard**: revenue, expenses, payroll and profit by day, week, month or year, and hours worked, missed days and full weeks per person; **"Save this sale?"** when a receipt prints, filled in from the invoice PDF, with the credit card total; **Unpaid leave** and **No call no show** day types (unpaid days come off a salaried check); everything reachable at the largest text size |
 | 1.8 | **The TimeBooks printer**: print a receipt to it and "Save this sale?" fills itself in, with the receipt printed on your receipt printer; **check a sales export** for sales that were missed; **Profit & loss** report by month, quarter or year; tables scroll sideways at large text; the Sales tab shows whether the receipt pop-up is on |
+| 1.8.1 | Setting up the TimeBooks printer works for any folder name and always switches the receipt pop-up on |
 
 ## Coming next
 

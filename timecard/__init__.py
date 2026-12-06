@@ -1,4 +1,4 @@
 """TimeBooks — employee time tracking, payroll and check printing backed by a GridCraft workbook."""
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 APP_NAME = "TimeBooks"
