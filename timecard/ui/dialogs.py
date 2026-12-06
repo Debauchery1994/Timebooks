@@ -1,4 +1,4 @@
-"""General dialogs: new year workbook, backups, annual statements export, check start position."""
+"""General dialogs: new year workbook, backups, annual statements export, check start position, a report's period."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -8,9 +8,9 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..models import Company, Employee
-from .. import backup, calc, copies, paths
+from .. import backup, calc, copies, paths, sales
 from ..storage import TimecardBook
-from .common import ModalDialog, open_file, style_tree
+from .common import MONTH_NAMES, ModalDialog, open_file, style_tree
 
 if TYPE_CHECKING:
     from .app import App
@@ -441,4 +441,44 @@ class AlreadyPaidDialog(ModalDialog):
 
     def apply(self) -> bool:
         self.result = "skip"
+        return True
+
+
+class PeriodDialog(ModalDialog):
+    """Pick a month, quarter or the year for a report (sales tax, profit & loss). result = (kind, n).
+    `prompt` may name the {year}."""
+
+    def __init__(self, master, year: int, title: str, prompt: str):
+        self.year, self.prompt = year, prompt
+        super().__init__(master, title)
+
+    def body(self, f):
+        today = date.today()
+        month = today.month if today.year == self.year else 12
+        ttk.Label(f, text=self.prompt.format(year=self.year)).grid(row=0, column=0, columnspan=3,
+                                                                                    sticky="w", pady=(0, 8))
+        self.v_kind = tk.StringVar(value="Month")
+        self.cb = {}
+        choices = {"Month": list(MONTH_NAMES), "Quarter": ["Q1 (Jan-Mar)", "Q2 (Apr-Jun)", "Q3 (Jul-Sep)",
+                                                           "Q4 (Oct-Dec)"], "Year": [str(self.year)]}
+        start = {"Month": month - 1, "Quarter": (month - 1) // 3, "Year": 0}
+        for i, kind in enumerate(sales.PERIODS, start=1):
+            ttk.Radiobutton(f, text=kind, value=kind, variable=self.v_kind, command=self._enable).grid(
+                row=i, column=0, sticky="w", pady=2)
+            cb = ttk.Combobox(f, values=choices[kind], state="readonly", width=16)
+            cb.current(start[kind])
+            cb.grid(row=i, column=1, sticky="w", padx=(8, 0), pady=2)
+            self.cb[kind] = cb
+        ttk.Label(f, text="The report is saved as a PDF next to the workbook.", style="Muted.TLabel").grid(
+            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self._enable()
+        return self.cb["Month"]
+
+    def _enable(self) -> None:
+        for kind, cb in self.cb.items():
+            cb.configure(state="readonly" if kind == self.v_kind.get() else "disabled")
+
+    def apply(self) -> bool:
+        kind = self.v_kind.get()
+        self.result = (kind, self.cb[kind].current() + 1)
         return True

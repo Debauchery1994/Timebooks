@@ -545,3 +545,12 @@ stored (collect W-9s).
   something on the person's time card. Charts drawn on a Tk canvas (nothing installed), in the theme's colours.
 - Schema 10 (1.7): Employees FullWeekHours; HoursType Unpaid leave / No call no show; lock_dashboard,
   card_fee_percent.
+
+## 1.8: Profit & loss report
+- Dashboard > **Profit & Loss…** (`reports.py`; the period picker `ui.dialogs.PeriodDialog` is shared with the sales
+  tax report): a PDF for a month, quarter or the year. Same rules as the Dashboard's money (`dashboard.money_between`),
+  and a test holds them equal: income = sales before tax; expenses = approved expenses by category, largest first,
+  without the "Sales tax" category (a split's tax part too); payroll = gross pay on checks written, by check date,
+  voided left out; profit = income - expenses - payroll, cash basis. Sales tax collected is shown in the note, not
+  counted; owner draws / contributions / loans / transfers aren't counted. A quarter or the year adds a by-month
+  table. Saved to the output folder like the other reports.

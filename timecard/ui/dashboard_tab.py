@@ -7,9 +7,10 @@ from datetime import date
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
-from .. import calc, dashboard
+from .. import calc, dashboard, reports, sales
 from .charts import ColumnChart, RowChart
-from .common import FlowFrame, fmt_hours, fmt_money, scroll_page, style_tree
+from .common import FlowFrame, fmt_hours, fmt_money, open_file, scroll_page, style_tree
+from .dialogs import PeriodDialog
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -59,6 +60,8 @@ class DashboardTab(PinLockable, ttk.Frame):
             side="left", padx=6)
         ttk.Button(g, text="▶", width=3, command=lambda: self.move(1)).pack(side="left")
         ttk.Button(g, text="Today", command=self.go_today).pack(side="left", padx=(8, 0))
+        g = bar.group()
+        ttk.Button(g, text="Profit & Loss…", command=self.profit_loss).pack(side="left")
 
         self.views = ttk.Notebook(self)
         self.views.pack(fill="both", expand=True, pady=(8, 0))
@@ -198,3 +201,19 @@ class DashboardTab(PinLockable, ttk.Frame):
                                         r.missed.get(calc.NO_SHOW, "") or "", r.missed_days or "",
                                         f"{r.full_weeks} of {r.weeks} ({r.full_pct}%)" if r.weeks else "",
                                         fmt_hours(r.avg_week_hours) if r.weeks else "", fmt_hours(r.full_week_hours)))
+
+    def profit_loss(self) -> None:
+        """The profit & loss PDF for a month, quarter or the year (reports.py)."""
+        book = self.book
+        if book is None or self.locked:
+            return
+        pick = PeriodDialog(self, book.company.year, "Profit & Loss",
+                            "Profit & loss for {year}: a month, a quarter or the whole year:").show()
+        if pick is None:
+            return
+        kind, n = pick
+        out = self.app.output_path(f"Profit and Loss {sales.period_name(book.company.year, kind, n)}.pdf")
+        if out is None:
+            return
+        open_file(reports.render_profit_loss(book, out, kind, n))
+        self.app.status(f"Profit & loss saved: {out.name}")

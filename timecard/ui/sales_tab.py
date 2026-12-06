@@ -17,6 +17,7 @@ from ..models import Sale
 from .common import (
     F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, scaled, style_tree,
 )
+from .dialogs import PeriodDialog
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -197,45 +198,6 @@ class SaleDialog(ModalDialog):
         self.result = Sale(self.sale.sale_id, d, number, self.w["customer"].get().strip(), calc.money(amount),
                            calc.money(taxable), calc.money(tax), self.w["paid"].get() or "Card",
                            self.w["memo"].get().strip(), self.source)
-        return True
-
-
-class TaxReportDialog(ModalDialog):
-    """Pick the filing period (a month, quarter or the year) for the sales tax report. result = (kind, n)."""
-
-    def __init__(self, master, year: int):
-        self.year = year
-        super().__init__(master, "Sales Tax Report")
-
-    def body(self, f):
-        today = date.today()
-        month = today.month if today.year == self.year else 12
-        ttk.Label(f, text=f"Sales tax for {self.year}, by how often you file:").grid(row=0, column=0, columnspan=3,
-                                                                                    sticky="w", pady=(0, 8))
-        self.v_kind = tk.StringVar(value="Month")
-        self.cb = {}
-        choices = {"Month": list(MONTH_NAMES), "Quarter": ["Q1 (Jan-Mar)", "Q2 (Apr-Jun)", "Q3 (Jul-Sep)",
-                                                           "Q4 (Oct-Dec)"], "Year": [str(self.year)]}
-        start = {"Month": month - 1, "Quarter": (month - 1) // 3, "Year": 0}
-        for i, kind in enumerate(sales.PERIODS, start=1):
-            ttk.Radiobutton(f, text=kind, value=kind, variable=self.v_kind, command=self._enable).grid(
-                row=i, column=0, sticky="w", pady=2)
-            cb = ttk.Combobox(f, values=choices[kind], state="readonly", width=16)
-            cb.current(start[kind])
-            cb.grid(row=i, column=1, sticky="w", padx=(8, 0), pady=2)
-            self.cb[kind] = cb
-        ttk.Label(f, text="The report is saved as a PDF next to the workbook.", style="Muted.TLabel").grid(
-            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        self._enable()
-        return self.cb["Month"]
-
-    def _enable(self) -> None:
-        for kind, cb in self.cb.items():
-            cb.configure(state="readonly" if kind == self.v_kind.get() else "disabled")
-
-    def apply(self) -> bool:
-        kind = self.v_kind.get()
-        self.result = (kind, self.cb[kind].current() + 1)
         return True
 
 
@@ -552,7 +514,8 @@ class SalesTab(PinLockable, ttk.Frame):
     def tax_report(self) -> None:
         if self.book is None or self.locked:
             return
-        pick = TaxReportDialog(self, self.book.company.year).show()
+        pick = PeriodDialog(self, self.book.company.year, "Sales Tax Report",
+                            "Sales tax for {year}, by how often you file:").show()
         if pick is None:
             return
         kind, n = pick
