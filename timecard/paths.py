@@ -70,6 +70,17 @@ def installed_settings_dir(migrate: bool = True) -> Path:
     return new
 
 
+def receipt_inbox_dir() -> Path:
+    """Where the "Receipts (TimeBooks)" printer saves each receipt for TimeBooks to read (1.8): the drive's
+    Data\\Invoices when portable, else Invoices beside the settings (%APPDATA%\\TimeBooks\\Invoices)."""
+    override = os.environ.get(SETTINGS_ENV)
+    if override:
+        return Path(override) / "Invoices"
+    if is_portable():
+        return portable_data_dir() / "Invoices"
+    return installed_settings_dir() / "Invoices"
+
+
 def current_settings_dir() -> Path:
     """Where this computer's installed settings are right now, without copying anything: %APPDATA%\\TimeBooks, or the
     TimeCard Pro folder while only that one has a PIN (Setup reads it to keep the PIN and find the workbook)."""

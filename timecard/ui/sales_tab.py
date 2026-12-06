@@ -7,12 +7,14 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from ..calc import ZERO
-from .. import calc, invoice_import, money, receipt_watch, sales
+from .. import calc, invoice_import, money, receipt_printer, receipt_watch, sales
 from ..models import Sale
-from .common import F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, style_tree
+from .common import (
+    F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, scaled, style_tree,
+)
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -234,11 +236,19 @@ class TaxReportDialog(ModalDialog):
 
 
 class ReceiptPopupDialog(ModalDialog):
-    """On / off, the printer, and the invoice PDF folder for the receipt pop-up (this PC's settings).
+    """On / off, the printer, and the invoice PDF folder for the receipt pop-up (this PC's settings), and the
+    TimeBooks printer (1.8): its state, and a button that sets it up (that happens at once, not on OK).
     result = (on, printer, invoice folder)."""
 
-    def __init__(self, master, on: bool, printer: str, invoice_dir: str):
+    STATES = {"ok": "Ready: print receipts to \"{name}\".",
+              "missing": "Not set up on this PC.",
+              "moved": "Saves receipts to an old folder (did the drive letter change?). Set it up again.",
+              "unknown": "Windows can't say whether it's set up."}
+
+    def __init__(self, master, on: bool, printer: str, invoice_dir: str, printer_state: str = "",
+                 setup: Callable[["ReceiptPopupDialog"], None] | None = None):
         self.on, self.printer, self.invoice_dir = on, printer, invoice_dir
+        self.printer_state, self.setup = printer_state, setup
         super().__init__(master, "Receipt Pop-up")
 
     def body(self, f):
@@ -246,7 +256,7 @@ class ReceiptPopupDialog(ModalDialog):
         ttk.Checkbutton(f, text="Ask \"Save this sale?\" when a receipt is printed", variable=self.v_on).grid(
             row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(f, text="Receipt printer").grid(row=1, column=0, sticky="w", pady=(10, 2), padx=(0, 10))
-        names = receipt_watch.printers()
+        names = [n for n in receipt_watch.printers() if n.lower() != receipt_printer.PRINTER_NAME.lower()]
         self.cb = ttk.Combobox(f, values=names, width=40)
         self.cb.set(self.printer or next((n for n in names if "receipt" in n.lower()), ""))
         self.cb.grid(row=1, column=1, sticky="w", pady=(10, 2))
@@ -261,8 +271,35 @@ class ReceiptPopupDialog(ModalDialog):
                   "invoice folder before printing it, and the pop-up fills itself in from it and deletes the PDF "
                   "(print it again from the billing software if you ever need a copy). TimeBooks must be "
                   "open with this year's workbook. These are settings for this PC.", style="Muted.TLabel",
-                  wraplength=440).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+                  wraplength=scaled(560)).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        if self.setup is not None:
+            ttk.Label(f, text="TimeBooks printer").grid(row=4, column=0, sticky="nw", pady=(14, 2), padx=(0, 10))
+            box = ttk.Frame(f)
+            box.grid(row=4, column=1, sticky="w", pady=(14, 2))
+            self.v_state = tk.StringVar(value=self.state_text(self.printer_state))
+            ttk.Label(box, textvariable=self.v_state, wraplength=scaled(400)).pack(anchor="w")
+            self.b_setup = ttk.Button(box, text="Set Up…" if self.printer_state != "ok" else "Set Up Again…",
+                                      command=lambda: self.setup(self))
+            self.b_setup.pack(anchor="w", pady=(4, 0))
+            ttk.Label(f, text="Print receipts to it instead: TimeBooks prints each on the receipt printer above "
+                      "and fills in \"Save this sale?\" itself, no PDF to save. Setting it up needs an "
+                      "administrator's OK.", style="Muted.TLabel", wraplength=scaled(560)).grid(
+                row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         return self.cb
+
+    @classmethod
+    def state_text(cls, state: str) -> str:
+        return cls.STATES.get(state, cls.STATES["unknown"]).format(name=receipt_printer.PRINTER_NAME)
+
+    def printer_set_up(self, ok: bool, state: str) -> None:
+        """The setup started from this dialog is over (the dialog may be gone by then)."""
+        try:
+            if not self.winfo_exists():
+                return
+            self.v_state.set(self.state_text(state))
+            self.b_setup.config(text="Set Up Again…" if state == "ok" else "Set Up…")
+        except tk.TclError:
+            pass
 
     def _browse(self) -> None:
         d = filedialog.askdirectory(parent=self, title="Invoice PDFs", initialdir=self.v_dir.get() or None)
@@ -273,6 +310,10 @@ class ReceiptPopupDialog(ModalDialog):
         printer = self.cb.get().strip()
         if self.v_on.get() and not printer:
             messagebox.showwarning("Receipt Pop-up", "Pick the receipt printer.", parent=self)
+            return False
+        if printer.lower() == receipt_printer.PRINTER_NAME.lower():
+            messagebox.showwarning("Receipt Pop-up", "Pick the printer receipts come out of, not the TimeBooks "
+                                   "printer.", parent=self)
             return False
         folder = self.v_dir.get().strip()
         if folder and not Path(folder).is_dir():
@@ -380,13 +421,20 @@ class SalesTab(PinLockable, ttk.Frame):
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
         self._discard_pdfs(dlg)
 
-    def receipt_settings(self) -> None:
+    def receipt_settings(self, turn_on: bool = False) -> None:
+        """turn_on: tick the pop-up (just after the TimeBooks printer was set up)."""
         if self.locked:
             return
         settings = self.app.settings
         st = settings.data
-        r = ReceiptPopupDialog(self, bool(st.get("receipt_popup")), st.get("receipt_printer") or "",
-                               settings.invoice_dir).show()
+        app = self.app
+
+        def setup(dlg: ReceiptPopupDialog) -> None:
+            app.setup_timebooks_printer(dlg, lambda ok: dlg.printer_set_up(ok, app.timebooks_printer_state()))
+
+        r = ReceiptPopupDialog(self, turn_on or bool(st.get("receipt_popup")), st.get("receipt_printer") or "",
+                               settings.invoice_dir, *((app.timebooks_printer_state(), setup)
+                                                       if receipt_printer.available() else ())).show()
         if r is None:
             return
         st["receipt_popup"], st["receipt_printer"], settings.invoice_dir = r
@@ -395,16 +443,21 @@ class SalesTab(PinLockable, ttk.Frame):
         self.app.status(f"Receipt pop-up on: printing to {r[1]} asks \"Save this sale?\"." if r[0]
                         else "Receipt pop-up off.")
 
-    def receipt_printed(self) -> None:
+    def receipt_printed(self, pdf: Path | None = None) -> str:
         """A receipt was printed: ask whether to save it as a sale (today's date). It's add-only, so it works when
-        the tab is locked too, without showing anything about other sales.
+        the tab is locked too, without showing anything about other sales. `pdf`: the receipt itself, printed to
+        the TimeBooks printer (1.8), to fill the form from; the caller deletes it. Without one, an invoice PDF saved
+        to the invoice folder in the last few minutes fills it.
+
+        Returns "saved", "skipped", "off" (no workbook, or no Sales tab), "wrong_year" or "closed" (the workbook was
+        closed while asking).
 
         Only when today is in the open workbook's year. Unlike New Sale it never falls back to Dec 31: a receipt
         printed today is today's sale, so with last year's workbook still open in January, or next year's opened
         early in December, it says which workbook to open instead of saving it under the wrong year."""
         book = self.book
         if book is None or not book.company.use_sales:
-            return
+            return "off"
         today = date.today()
         top = self.app
         if top.state() == "iconic":
@@ -415,19 +468,23 @@ class SalesTab(PinLockable, ttk.Frame):
             messagebox.showwarning(
                 "Save this sale?", f"A receipt was just printed, but the open workbook is for {book.company.year}, "
                 f"so it can't be saved as a sale.\n\nOpen the {today.year} workbook (File > Open or New Year "
-                "Workbook) and add it on the Sales tab with New Sale.", parent=top)
-            return
+                "Workbook) and add it on the Sales tab with New Sale." + (
+                    f"\n\nThe receipt is kept in {pdf.parent} (Fill from invoice PDF on New Sale reads it)."
+                    if pdf is not None else ""), parent=top)
+            return "wrong_year"
         folder = self.app.settings.invoice_dir
         dlg = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
-                         private=self.locked, invoice_dir=folder, fill_from=self._fresh_invoice(folder))
+                         private=self.locked, invoice_dir=folder,
+                         fill_from=pdf if pdf is not None else self._fresh_invoice(folder))
         r = dlg.show()
         if self.book is not book:   # the workbook was closed meanwhile: nothing saved, keep the PDF
-            return
+            return "closed"
         if r is not None:
             book.sales.append(r)
             sales.ensure_tax_category(book)
             self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
         self._discard_pdfs(dlg)
+        return "saved" if r is not None else "skipped"
 
     def _discard_pdfs(self, dlg: SaleDialog) -> None:
         """Delete the invoice PDFs the form was filled from, now it's closed: saved (the figures are in the workbook)

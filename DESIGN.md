@@ -509,6 +509,18 @@ stored (collect W-9s).
   The form is always shown for a person to check; figures that don't add up to the total are pointed out.
   Once read, the PDF is deleted if it's in the invoice folder (owner's decision: no copies kept; the billing
   software can print the invoice again). A PDF picked from elsewhere is left alone.
+- **The TimeBooks printer** (1.8; `receipt_printer.py`, `receipt_inbox.py`): a print job never says what's on the
+  page, so to fill the pop-up without a saved PDF TimeBooks is the printer. "Receipts (TimeBooks)" = Windows' own
+  Microsoft Print to PDF on a port that is a fixed file, `incoming.pdf` in the receipt inbox
+  (`paths.receipt_inbox_dir`: the drive's Data\Invoices when portable, else %APPDATA%\TimeBooks\Invoices). Staff
+  print the invoice to it; TimeBooks renames the file "waiting <stamp>.pdf" once Windows lets go of it, prints it
+  on the receipt printer (pages as pictures at up to 300 dpi, shrunk to fit, never enlarged; job name "TimeBooks
+  receipt", which the printer watch ignores), renames it "printed ...", then asks "Save this sale?" filled in from
+  it and deletes it once answered. Pop-up off: printed and deleted. Another year's workbook open: renamed "kept ..."
+  and the message says where it is. A receipt left over when TimeBooks closed carries on next time (a "waiting" one
+  is printed, a "printed" one asked about). Setup is PowerShell run with an administrator's OK (UAC), offered once
+  per PC when a workbook with Sales opens (settings `timebooks_printer`: "" / "done" / "declined"), again when the
+  printer is gone or saves to an old folder (new drive letter), and any time from Sales > Receipt Pop-up.
 - **Credit card total**: "Save this sale?" shows, large at the top, "Credit card total: $X" = the customer's
   total + `Company.card_fee_percent` (Company Settings > "Card fee shown (%)", default 3; 0 = not shown), to the
   cent (`sales.card_total`), so nobody works it out and the customer isn't surprised. Display only: the fee isn't

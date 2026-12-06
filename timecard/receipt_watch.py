@@ -98,6 +98,10 @@ def _api():
     class PRINTER_INFO_4W(ctypes.Structure):
         _fields_ = [("pPrinterName", w.LPWSTR), ("pServerName", w.LPWSTR), ("Attributes", w.DWORD)]
 
+    class PRINTER_INFO_5W(ctypes.Structure):
+        _fields_ = [("pPrinterName", w.LPWSTR), ("pPortName", w.LPWSTR), ("Attributes", w.DWORD),
+                    ("DeviceNotSelectedTimeout", w.DWORD), ("TransmissionRetryTimeout", w.DWORD)]
+
     class NOTIFY_OPTIONS_TYPE(ctypes.Structure):
         _fields_ = [("Type", w.WORD), ("Reserved0", w.WORD), ("Reserved1", w.DWORD), ("Reserved2", w.DWORD),
                     ("Count", w.DWORD), ("pFields", ctypes.POINTER(w.WORD))]
@@ -139,7 +143,8 @@ def _api():
         fn.argtypes, fn.restype = args, res
     k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, w.DWORD]
     k32.WaitForSingleObject.restype = w.DWORD
-    types = dict(JOB_INFO_1W=JOB_INFO_1W, PRINTER_INFO_4W=PRINTER_INFO_4W, NOTIFY_OPTIONS_TYPE=NOTIFY_OPTIONS_TYPE,
+    types = dict(JOB_INFO_1W=JOB_INFO_1W, PRINTER_INFO_4W=PRINTER_INFO_4W, PRINTER_INFO_5W=PRINTER_INFO_5W,
+                 NOTIFY_OPTIONS_TYPE=NOTIFY_OPTIONS_TYPE,
                  NOTIFY_OPTIONS=NOTIFY_OPTIONS, NOTIFY_INFO_DATA=NOTIFY_INFO_DATA, NOTIFY_INFO=NOTIFY_INFO)
     return ctypes, w, ws, k32, types
 
@@ -175,6 +180,22 @@ def printers() -> list[str]:
     except Exception:  # noqa: BLE001 - no printers is the answer when Windows can't say
         log.exception("Could not list printers")
         return []
+
+
+def printer_port(name: str) -> str | None:
+    """The port a printer on this PC prints to (for a print-to-file printer, the file's path); "" when there's no
+    such printer, None when Windows can't say."""
+    if not available():
+        return None
+    try:
+        ctypes, w, ws, _k32, t = _api()
+        found = _enum(ctypes, w, ws.EnumPrintersW, t["PRINTER_INFO_5W"], 0x2, None, 5)   # LOCAL
+    except Exception:  # noqa: BLE001 - unknown, not "missing"
+        log.exception("Could not list printers")
+        return None
+    if found is None:
+        return None
+    return next((p.pPortName or "" for p in found if (p.pPrinterName or "").lower() == name.lower()), "")
 
 
 class _Printer:

@@ -16,13 +16,14 @@ import traceback
 import webbrowser
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Callable
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from ..calc import ZERO
 from ..models import Company
 from .. import (
-    APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, receipt_watch,
-    security, timeclock, updates,
+    APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, receipt_inbox,
+    receipt_printer, receipt_watch, security, timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
@@ -146,6 +147,15 @@ class App(tk.Tk):
         self._receipt_jobs: queue.Queue = queue.Queue()
         self._receipt_job: str | None = None
         self._receipt_pending = 0
+        # the TimeBooks printer (1.8): receipts printed to it land in the inbox, are printed on the receipt printer
+        # by a background thread and then asked about
+        self._inbox: receipt_inbox.Inbox | None = None
+        self._inbox_results: queue.Queue = queue.Queue()   # (receipt, error or None) from the printing thread
+        self._inbox_busy: set[Path] = set()      # being printed now
+        self._inbox_failed: set[Path] = set()    # couldn't be printed: tried again when the settings change
+        self._inbox_ask: list[Path] = []         # on paper, waiting for "Save this sale?"
+        self._forward_until = 0.0                # until then, an unnamed job on the receipt printer may be ours
+        self._printer_setup: queue.Queue | None = None   # the administrator setup's result, while it runs
         self.start_receipt_watch()
 
         if load_last:
@@ -587,6 +597,7 @@ class App(tk.Tk):
             self.settings.add_recent(book.path)
             self._rebuild_recent()
         self._check_backup_health(again=False)
+        self.after(1500, self._offer_timebooks_printer)
 
     def refresh_all(self, keep_selection: bool = True) -> None:
         if self.book is None:
@@ -1369,25 +1380,34 @@ class App(tk.Tk):
     # ----- receipt pop-up (Sales tab > Receipt Pop-up…)
     def start_receipt_watch(self) -> None:
         """(Re)start watching the receipt printer per this PC's settings; stop when it's off. Receipts noticed by a
-        watcher that's being replaced are dropped with it: they belong to the old setting."""
+        watcher that's being replaced are dropped with it: they belong to the old setting. The TimeBooks printer's
+        inbox is (re)started too."""
         if self._receipt_watch is not None:
             self._receipt_watch.stop()
             self._receipt_watch = None
         self._receipt_jobs = queue.Queue()   # a stopped watcher still holding the old queue can't reach the new one
         self._receipt_pending = 0
+        self._start_inbox()
         printer = self.settings.data.get("receipt_printer") or ""
-        if not (self.settings.data.get("receipt_popup") and printer and receipt_watch.available()):
-            return
-        # a job arrives as a PrintJob, a printer that can't be watched (or stopped) as its message (str)
-        self._receipt_watch = receipt_watch.PrinterWatch(printer, self._receipt_jobs.put, self._receipt_jobs.put)
-        self._receipt_watch.start()
-        if self._receipt_job is None:
-            self._receipt_job = self.after(300, self._receipt_poll)
+        if self.settings.data.get("receipt_popup") and printer and receipt_watch.available():
+            # a job arrives as a PrintJob, a printer that can't be watched (or stopped) as its message (str)
+            self._receipt_watch = receipt_watch.PrinterWatch(printer, self._receipt_jobs.put, self._receipt_jobs.put)
+            self._receipt_watch.start()
+        self._schedule_receipt_poll()
+
+    def _schedule_receipt_poll(self) -> None:
+        if self._receipt_job is None and (self._receipt_watch is not None or self._inbox is not None
+                                          or self._receipt_pending or self._inbox_ask or self._inbox_busy):
+            try:
+                self._receipt_job = self.after(300, self._receipt_poll)
+            except tk.TclError:   # the app is closing
+                pass
 
     def _receipt_poll(self) -> None:
-        """Runs on Tk's thread: take what the watcher saw and, while the app isn't waiting on the user for something
-        else, ask about one receipt at a time. Always reschedules itself while there's a watcher or a receipt left,
-        whatever a pop-up does."""
+        """Runs on Tk's thread: take what the watcher and the TimeBooks printer's inbox saw and, while the app isn't
+        waiting on the user for something else, ask about one receipt at a time (the TimeBooks printer's first: they
+        come filled in). Always reschedules itself while there's a watcher, an inbox or a receipt left, whatever a
+        pop-up does."""
         self._receipt_job = None
         try:
             while True:
@@ -1398,9 +1418,15 @@ class App(tk.Tk):
                 if isinstance(item, str):   # the printer can't be watched (any more)
                     self._receipt_watch = None
                     self.status(f"Receipt pop-up: {item} Check Sales > Receipt Pop-up.", error=True)
+                elif self._is_forwarded(item):   # a receipt TimeBooks printed itself: it's asked about from the inbox
+                    continue
                 elif self.book is not None and self.book.company.use_sales:
                     self._receipt_pending += 1
-            if self._receipt_pending and not app_busy(self):
+            self._inbox_step()
+            popup = bool(self.settings.data.get("receipt_popup"))
+            if self._inbox_ask and (self.book is not None or not popup) and not app_busy(self):
+                self._ask_inbox(self._inbox_ask.pop(0))
+            elif self._receipt_pending and not app_busy(self):
                 self._receipt_pending -= 1
                 self.sales_tab.receipt_printed()
         except tk.TclError:   # the app is closing
@@ -1410,11 +1436,223 @@ class App(tk.Tk):
             self.status("Receipt pop-up: something went wrong; see the log. The next receipt will ask again.",
                         error=True)
         finally:
-            if self._receipt_job is None and (self._receipt_watch is not None or self._receipt_pending):
-                try:
-                    self._receipt_job = self.after(300, self._receipt_poll)
-                except tk.TclError:
-                    pass
+            self._schedule_receipt_poll()
+
+    # ----- the TimeBooks printer (1.8; receipt_printer.py, receipt_inbox.py)
+    def timebooks_printer_state(self) -> str:
+        """"ok", "missing", "moved" or "unknown": see receipt_printer.setup_state."""
+        return receipt_printer.setup_state(receipt_watch.printer_port(receipt_printer.PRINTER_NAME),
+                                           paths.receipt_inbox_dir() / receipt_inbox.INCOMING)
+
+    def _start_inbox(self) -> None:
+        """Pick up receipts printed to the TimeBooks printer once it's set up on this PC. Ones left from last time
+        carry on: "waiting" ones are printed (they never reached paper), "printed" ones are asked about."""
+        self._inbox = None
+        self._inbox_failed.clear()
+        self._inbox_ask.clear()
+        if self.settings.data.get("timebooks_printer") != "done" or not receipt_printer.available():
+            return
+        self._inbox = receipt_inbox.Inbox(paths.receipt_inbox_dir())
+        self._inbox_ask.extend(self._inbox.files(receipt_inbox.PRINTED))
+        for path in self._inbox.files(receipt_inbox.WAITING):
+            self._forward(path)
+
+    def _is_forwarded(self, job: receipt_watch.PrintJob) -> bool:
+        """A job on the receipt printer that TimeBooks printed itself. Windows names it as it's added; an unnamed
+        one while TimeBooks is printing (or just after) is taken to be ours rather than ask twice."""
+        if job.document == receipt_printer.DOC_NAME:
+            return True
+        return not job.document and (bool(self._inbox_busy) or _time.monotonic() < self._forward_until)
+
+    def _forward(self, path: Path) -> None:
+        """Print a receipt from the inbox on the receipt printer, on a thread (it takes a few seconds); the result
+        comes back through _inbox_results."""
+        if path in self._inbox_busy or path in self._inbox_failed:
+            return
+        printer = self.settings.data.get("receipt_printer") or ""
+        if not printer or printer.lower() == receipt_printer.PRINTER_NAME.lower():
+            self._inbox_failed.add(path)
+            self.status("A receipt came in on the TimeBooks printer, but there's no receipt printer to print it on. "
+                        "Pick it in Sales > Receipt Pop-up.", error=True)
+            return
+        self._inbox_busy.add(path)
+        # one queue for good: a receipt that reached paper must be marked printed even if the settings changed
+        # meanwhile, or it would print again
+        results = self._inbox_results
+
+        def run() -> None:
+            try:
+                receipt_printer.print_pdf(path, printer)
+                results.put((path, None))
+            except receipt_printer.PrintError as exc:
+                log.warning("Receipt %s didn't print: %s", path.name, exc)
+                results.put((path, str(exc)))
+            except Exception:  # noqa: BLE001 - say so in the window, don't die quietly on a thread
+                log.exception("Printing receipt %s failed", path.name)
+                results.put((path, "something went wrong; see the log."))
+
+        threading.Thread(target=run, name="receipt-print", daemon=True).start()
+
+    def _inbox_step(self) -> None:
+        """Take what the printing thread finished and any receipt just printed to the TimeBooks printer."""
+        while True:
+            try:
+                path, err = self._inbox_results.get_nowait()
+            except queue.Empty:
+                break
+            self._inbox_busy.discard(path)
+            self._forward_until = _time.monotonic() + 10
+            if err:
+                self._inbox_failed.add(path)
+                self.status(f"A receipt didn't print: {err} TimeBooks tries again when it next opens.", error=True)
+                continue
+            printed = receipt_inbox.Inbox.mark(path, receipt_inbox.PRINTED)
+            if printed is None:
+                log.warning("Receipt %s printed but stays marked waiting: it may print again next time", path.name)
+            self._inbox_ask.append(printed or path)
+        if self._inbox is not None:
+            path = self._inbox.take_incoming()
+            if path is not None:
+                self._forward(path)
+
+    def _ask_inbox(self, path: Path) -> None:
+        """"Save this sale?" for a receipt that's on paper, filled in from it; deleted once answered."""
+        book = self.book
+        if not self.settings.data.get("receipt_popup") or book is None or not book.company.use_sales:
+            receipt_inbox.Inbox.remove(path)   # on paper already, and nobody asked for the pop-up
+            return
+        outcome = self.sales_tab.receipt_printed(path)
+        if outcome == "closed":   # the workbook was closed while asking: ask again with the next one
+            self._inbox_ask.append(path)
+        elif outcome == "wrong_year":
+            receipt_inbox.Inbox.mark(path, receipt_inbox.KEPT)
+        else:
+            receipt_inbox.Inbox.remove(path)
+
+    def _offer_timebooks_printer(self) -> None:
+        """Once per PC: offer to set up the TimeBooks printer, and to set it up again when it has gone or moved (a
+        portable drive with a new letter). Only with the Sales tab on; "no" isn't asked again."""
+        book = self.book
+        if (not receipt_printer.available() or book is None or not book.company.use_sales
+                or self._printer_setup is not None):
+            return
+        st = self.settings.data
+        asked = st.get("timebooks_printer", "")
+        if asked == "declined":
+            return
+        if app_busy(self):
+            self.after(5000, self._offer_timebooks_printer)
+            return
+        state = self.timebooks_printer_state()
+        if state == "unknown":
+            return
+        if state == "ok":
+            if asked != "done":   # set up by hand, or on another day
+                st["timebooks_printer"] = "done"
+                self.settings.save()
+                self.start_receipt_watch()
+            return
+        if asked == "done":
+            question = ("The TimeBooks printer still saves receipts to its old folder (did the drive letter change?)."
+                        if state == "moved" else "The TimeBooks printer isn't on this PC any more.")
+            question += "\n\nSet it up again now? Windows will ask for an administrator's OK."
+        else:
+            question = ("New: TimeBooks can fill in \"Save this sale?\" by itself. Print receipts to a printer "
+                        f"called \"{receipt_printer.PRINTER_NAME}\": TimeBooks reads each one, prints it on your "
+                        "receipt printer, and asks \"Save this sale?\" with the figures filled in.\n\n"
+                        "Set up that printer on this PC now? Windows will ask for an administrator's OK. You can "
+                        "also do it later in Sales > Receipt Pop-up.")
+        if messagebox.askyesno("TimeBooks printer", question, parent=self):
+            self.setup_timebooks_printer(on_done=self._printer_ready)
+            return
+        st["timebooks_printer"] = "declined"
+        self.settings.save()
+        self.start_receipt_watch()
+        self.status("You can set up the TimeBooks printer any time in Sales > Receipt Pop-up.")
+
+    def setup_timebooks_printer(self, parent: tk.Misc | None = None,
+                                on_done: Callable[[bool], None] | None = None) -> None:
+        """Add (or fix) the TimeBooks printer: PowerShell with an administrator's OK, on a thread so the window
+        keeps drawing while Windows asks. on_done(True / False) runs on Tk's thread when it's over."""
+        if self._printer_setup is not None:
+            self.status("The TimeBooks printer is being set up already.")
+            return
+        folder = paths.receipt_inbox_dir()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("TimeBooks printer", f"Couldn't make the folder for receipts:\n{folder}\n\n{exc}",
+                                 parent=parent or self)
+            return
+        result = folder / "setup-result.txt"
+        receipt_inbox.Inbox.remove(result)
+        script = receipt_printer.setup_script(folder / receipt_inbox.INCOMING, result)
+        try:
+            hwnd = int(self.wm_frame(), 16)
+        except (tk.TclError, ValueError):
+            hwnd = None
+        q: queue.Queue = queue.Queue()
+        self._printer_setup = q
+
+        def run() -> None:
+            try:
+                q.put(("code", receipt_printer.run_as_admin(script, hwnd)))
+            except OSError as exc:
+                q.put(("error", str(exc)))
+            except Exception:  # noqa: BLE001 - say so in the window, don't die quietly on a thread
+                log.exception("Setting up the TimeBooks printer failed")
+                q.put(("error", "Something went wrong; see the log."))
+
+        threading.Thread(target=run, name="printer-setup", daemon=True).start()
+        self.status("Setting up the TimeBooks printer. Windows will ask for an administrator's OK…")
+        self.after(300, lambda: self._printer_setup_poll(parent or self, result, on_done))
+
+    def _printer_setup_poll(self, parent: tk.Misc, result: Path, on_done: Callable[[bool], None] | None) -> None:
+        q = self._printer_setup
+        if q is None:
+            return
+        try:
+            kind, value = q.get_nowait()
+        except queue.Empty:
+            self.after(300, lambda: self._printer_setup_poll(parent, result, on_done))
+            return
+        self._printer_setup = None
+        try:
+            said = result.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            said = ""
+        receipt_inbox.Inbox.remove(result)
+        ok = False
+        if kind == "code" and value is None:
+            self.status("The TimeBooks printer wasn't set up: the administrator's OK was cancelled.")
+        elif kind == "code" and value == 0 and self.timebooks_printer_state() == "ok":
+            ok = True
+            self.settings.data["timebooks_printer"] = "done"
+            self.settings.save()
+            self.start_receipt_watch()
+            log.info("TimeBooks printer set up, saving to %s", paths.receipt_inbox_dir())
+            self.status(f"The TimeBooks printer is ready: print receipts to \"{receipt_printer.PRINTER_NAME}\".")
+        else:
+            why = value if kind == "error" else (said if said and said != "OK" else "Windows didn't add it.")
+            log.warning("TimeBooks printer setup failed: %s", why)
+            try:
+                top = parent if parent.winfo_exists() else self
+            except tk.TclError:
+                top = self
+            messagebox.showerror("TimeBooks printer", f"The TimeBooks printer wasn't set up.\n\n{why}", parent=top)
+        if on_done is not None:
+            on_done(ok)
+
+    def _printer_ready(self, ok: bool) -> None:
+        """After the first-time setup: say how it works, then check which printer receipts go on to."""
+        if not ok:
+            return
+        messagebox.showinfo(
+            "TimeBooks printer", f"The TimeBooks printer is ready.\n\nIn Edge, print receipts to "
+            f"\"{receipt_printer.PRINTER_NAME}\". TimeBooks prints each one on your receipt printer and asks "
+            "\"Save this sale?\" with the figures filled in. If TimeBooks is closed, the receipt prints when it "
+            "next opens.\n\nNext, check the receipt printer TimeBooks prints them on.", parent=self)
+        self.sales_tab.receipt_settings(turn_on=True)
 
     def exit(self) -> None:
         if not self.confirm_discard():

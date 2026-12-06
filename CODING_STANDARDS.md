@@ -21,7 +21,7 @@ The package is built in layers. A module may import from its own layer or the la
 
 | Layer | Modules | What belongs here | May import |
 |---|---|---|---|
-| 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, Windows bridges (`receipt_watch`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
+| 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, `receipt_inbox`, Windows bridges (`receipt_watch`, `receipt_printer`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
 | 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
 | 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
@@ -102,6 +102,9 @@ Put it in the **lowest layer that every caller can import**:
 | Per-PC settings | `App.settings` (`ui.common.Settings`); paths stored with `paths.store_path` / `resolve_path` |
 | Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir`, `paths.downloads_dir`; any other Windows folder: `paths.windows_known_folder(FOLDERID)` |
 | The text inside a PDF (not scanned) | `receipts_ocr.pdf_text_lines(path)` ([] when it has none: then OCR) |
+| Print a PDF on a printer (no dialog) | `receipt_printer.print_pdf(path, printer)` (raises `PrintError` with a plain message) |
+| Run PowerShell as administrator (UAC) | `receipt_printer.run_as_admin(script, hwnd)`, off Tk's thread |
+| A printer's port (is a printer there?) | `receipt_watch.printer_port(name)` ("" missing, None unknown) |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
 
 When you add a shared helper, add it to this list in the same change.
@@ -179,7 +182,9 @@ When you add a shared helper, add it to this list in the same change.
 ### 4.5 Windows and the portable app
 
 - **MUST** — nothing is installed on the PC. The app runs from a flash drive. Windows features are reached
-  through `ctypes` or packages bundled in the build. A new package goes in `requirements.txt` with an exact
+  through `ctypes` or packages bundled in the build. The one exception is the TimeBooks printer (1.8): it adds a
+  printer and port that use Windows' own driver, only after the owner says yes and an administrator OKs it. Nothing
+  else changes Windows. A new package goes in `requirements.txt` with an exact
   version and must be bundled by PyInstaller.
 - **MUST** — every Windows API call has `argtypes` and `restype` set, and its return value is checked. A failed
   call means "unknown", never "empty" (an empty print queue is not the same as an unreadable one) *(1.7)*.
