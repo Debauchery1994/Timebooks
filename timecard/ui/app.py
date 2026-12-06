@@ -37,6 +37,7 @@ from .company_tab import CompanyTab
 from .expenses_tab import ExpensesTab
 from .vendors_tab import VendorsTab
 from .accounts_tab import AccountsTab
+from .home_tab import HomeTab
 from .jobs_tab import JobsTab
 from .assets_tab import AssetsTab
 from .sales_tab import SalesTab
@@ -87,6 +88,7 @@ class App(tk.Tk):
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
         self.nb = ttk.Notebook(self.body, padding=(8, 8, 8, 4))
+        self.home_tab = HomeTab(self.nb, self)
         self.dashboard_tab = DashboardTab(self.nb, self)
         self.timecard_tab = TimeCardTab(self.nb, self)
         self.employees_tab = EmployeesTab(self.nb, self)
@@ -100,7 +102,7 @@ class App(tk.Tk):
         self.assets_tab = AssetsTab(self.nb, self)
         self.company_tab = CompanyTab(self.nb, self)
         # The tab registry: (tab, label, the Company feature switch that shows it, or None for always shown).
-        self.tab_specs = ((self.dashboard_tab, "Dashboard", None), (self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
+        self.tab_specs = ((self.home_tab, "Home", None), (self.dashboard_tab, "Dashboard", None), (self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
                           (self.yearlog_tab, "Year Log", "use_timecards"), (self.payroll_tab, "Pay & Checks",
                                                                             "use_payroll"),
                           (self.expenses_tab, "Expenses", "use_expenses"), (self.vendors_tab, "Vendors", "use_vendors"),
@@ -619,6 +621,7 @@ class App(tk.Tk):
         self.sales_tab.refresh()
         self.assets_tab.refresh()
         self.dashboard_tab.refresh()
+        self.home_tab.refresh()
         self.company_tab.refresh()
 
     def refresh_employees(self) -> None:
@@ -651,6 +654,8 @@ class App(tk.Tk):
             self.jobs_tab.refresh()       # parts expenses tagged on the Expenses tab change job profit
         elif current is self.dashboard_tab:
             self.dashboard_tab.refresh()  # sales, expenses, checks and hours change on the other tabs
+        elif current is self.home_tab:
+            self.home_tab.refresh()       # everything it lists changes on the other tabs
 
     def commit_pending(self) -> None:
         if self.book is not None:
@@ -764,8 +769,16 @@ class App(tk.Tk):
                 self.nb.hide(tab)
         sel = self.nb.select()
         if not sel or str(self.nb.tab(sel, "state")) == "hidden":
-            self.nb.select(self.employees_tab)
+            self.nb.select(self.home_tab)
         fit_tabs(self.nb)
+
+    def tab_shown(self, tab) -> bool:
+        """Whether the tab's feature is turned on (Company Settings > Features)."""
+        feature = next((f for t, _text, f in self.tab_specs if t is tab), None)
+        return self.book is not None and (feature is None or bool(getattr(self.book.company, feature, True)))
+
+    def tab_label(self, tab) -> str:
+        return next((text for t, text, _f in self.tab_specs if t is tab), "")
 
     @property
     def lockable_tabs(self) -> tuple:
@@ -968,8 +981,10 @@ class App(tk.Tk):
         BackupDialog(self, self).show()
         self._check_backup_health(again=False)
 
-    def _check_backup_health(self, again: bool = True) -> None:
-        """The status bar's backup notice (checked now, then every 30 minutes)."""
+    def backup_warning(self) -> str:
+        """A short warning about backups ("" when all is well, or no saved workbook is open)."""
+        if self.book is None or self.book.path is None:
+            return ""
         s = self.settings
         last = s.data.get("last_backup_iso", "")
         if not last and s.data.get("last_backup"):   # recorded before 1.6 as e.g. "2026-10-30 04:15 PM"
@@ -977,9 +992,12 @@ class App(tk.Tk):
                 last = datetime.strptime(s.data["last_backup"], "%Y-%m-%d %I:%M %p").isoformat()
             except (TypeError, ValueError):
                 last = ""
-        warn = backup.health(s.backup_dir, last, encrypted=bool(
-            s.data.get("backup_encrypt")), key_saved=self.saved_backup_key() is not None) \
-            if self.book is not None and self.book.path is not None else ""
+        return backup.health(s.backup_dir, last, encrypted=bool(s.data.get("backup_encrypt")),
+                             key_saved=self.saved_backup_key() is not None)
+
+    def _check_backup_health(self, again: bool = True) -> None:
+        """The status bar's backup notice (checked now, then every 30 minutes)."""
+        warn = self.backup_warning()
         self.v_backup_warn.set(f"\u26a0 {warn} (click to fix)" if warn else "")
         if again:
             self.after(30 * 60 * 1000, self._check_backup_health)

@@ -23,7 +23,7 @@ The package is built in layers. A module may import from its own layer or the la
 |---|---|---|---|
 | 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, `receipt_inbox`, Windows bridges (`receipt_watch`, `receipt_printer`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
 | 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
-| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax`, `assets` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax`, `assets`, `home` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
 | 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
 | 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
@@ -109,6 +109,7 @@ Put it in the **lowest layer that every caller can import**:
 | Print a PDF on a printer (no dialog) | `receipt_printer.print_pdf(path, printer)` (raises `PrintError` with a plain message) |
 | Run PowerShell as administrator (UAC) | `receipt_printer.run_as_admin(script, hwnd)`, off Tk's thread |
 | A printer's port (is a printer there?) | `receipt_watch.printer_port(name)` ("" missing, None unknown) |
+| Is a tab's feature on? Its name? The backup warning | `App.tab_shown(tab)`, `App.tab_label(tab)`, `App.backup_warning()` |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
 
 When you add a shared helper, add it to this list in the same change.

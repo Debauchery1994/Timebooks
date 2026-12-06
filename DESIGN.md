@@ -649,3 +649,21 @@ stored (collect W-9s).
   `AssetID | Name | Kind | Bought | InService | Cost | Vendor | Serial | Location | BusinessPct | Depreciation |
   Value | ValueDate | ExpenseID | ReceiptFile | Gone | GoneHow | SoldFor | Notes`. A row with no name is skipped; a
   blank or repeated AssetID gets a new one; a blank BusinessPct is 100 and any other is kept between 0 and 100.
+
+## 2.0: Home tab
+- The first tab (`home.py`, `ui/home_tab.py`); always shown, not locked itself, because it only shows what the
+  unlocked tabs would: each item belongs to an area (the lock key of the tab that handles it) and `home.build` gets
+  the open areas. Money (this month so far and last month: sales before tax in; expenses and pay on checks out;
+  profit) is the Dashboard's; cash in the accounts is Accounts'. Backups and the year-end checklist carry no figures
+  and always show. A feature that's off shows nothing. A note lists the tabs whose items are hidden.
+- To do, late first then by date ("Soon" = within 30 days); double-click or Open goes to the tab (or the Backup /
+  Year-End Checklist window):
+  - Waiting for review: Draft expenses (scanned, or added by a repeating expense).
+  - Coming due: repeating expenses due within 30 days (late if past); bills marked "paid by check" with no check
+    yet, per vendor (late once the oldest is over 30 days); the pay period before this one, when active people (not
+    owners) with hours in it, or salaried people when time cards are off, have no check for it; estimated tax
+    quarters still to pay that are due within 30 days or past due.
+  - Reminders: the backup warning (as in the status bar); each active account not reconciled through last month's
+    end (from the 10th; the month before until then; never past Dec 31); from December 1 the year-end checklist's
+    steps left; from December 1 to the 1099 due date, how many are at or over the threshold and who has no W-9.
+- Nothing in the workbook changes.

@@ -1,0 +1,142 @@
+"""2.0: the Home tab's figures and to-do list (home.py): only what's unlocked, late first."""
+from __future__ import annotations
+
+import unittest
+from datetime import date, time
+from decimal import Decimal
+
+from timecard import home
+from timecard.models import (
+    Account, Employee, Expense, PayrollRecord, Reconciliation, Recurring, Sale, TimeEntry, Vendor,
+)
+from test_dashboard import _book
+
+D = Decimal
+ALL = {"dashboard", "expenses", "vendors", "payroll", "accounts", "employees"}
+TODAY = date(2026, 12, 6)   # a Sunday: the weekly pay period 11/23-11/29 has ended
+
+
+def _home_book():
+    b = _book()
+    co = b.company
+    co.use_vendors = True
+    co.form_1099_threshold = 600
+    b.recurring = [Recurring("R1", "Landlord", "Rent (property)", D("1200"), next_date=date(2026, 12, 15)),
+                   Recurring("R2", "Phone Co", "Utilities", D("80"), next_date=date(2026, 12, 1)),     # overdue
+                   Recurring("R3", "Insurer", "Insurance", D("900"), every="Yearly", next_date=date(2027, 6, 1)),
+                   Recurring("R4", "Old", "Other", D("5"), next_date=date(2026, 12, 2), active=False)]
+    b.vendors["V1"] = Vendor("V1", "Ace Glass", is_1099=True)
+    b.expenses += [Expense("X9", date(2026, 10, 1), "Ace Glass", "Repairs & maintenance", D("650"),
+                           payment_method="Check", vendor_id="V1"),
+                   Expense("X10", date(2026, 11, 28), "Ace Glass", "Repairs & maintenance", D("50"),
+                           payment_method="Check", vendor_id="V1")]
+    b.employees = {"E1": Employee("E1", "Amy", "Bee"), "E2": Employee("E2", "Cal", "Dee"),
+                   "E3": Employee("E3", "Own", "Er", pay_type="Owner"), "E4": Employee("E4", "Gone", "Away",
+                                                                                     active=False)}
+    for eid in ("E1", "E2", "E3", "E4"):
+        b.entries[(eid, date(2026, 11, 24))] = TimeEntry(date(2026, 11, 24), eid, time(8), time(16))
+    b.payroll.append(PayrollRecord(check_number=1003, check_date=date(2026, 12, 1), period_start=date(2026, 11, 23),
+                                   period_end=date(2026, 11, 29), employee_id="E2", employee_name="Cal Dee",
+                                   gross_pay=D("320"), net_pay=D("320")))
+    b.accounts["A1"] = Account("A1", "Checking", opening_balance=D("5000"))
+    b.accounts["A2"] = Account("A2", "Card", kind="Credit card")
+    b.reconciliations.append(Reconciliation("A2", date(2026, 10, 31), D("0")))
+    return b
+
+
+class LockTests(unittest.TestCase):
+    def test_nothing_locked_away_shows(self):
+        h = home.build(_home_book(), set(), TODAY, backup_warning="No backup yet")
+        self.assertIsNone(h.month)
+        self.assertEqual((h.balances, h.waiting, h.coming_due), ([], [], []))
+        self.assertEqual([i.tab for i in h.reminders], ["backup", "year_end"])   # backups and the year-end checklist: no figures
+        text = " ".join(i.text for i in h.all_items)
+        self.assertNotIn("$", text)
+
+    def test_each_area_needs_its_tab(self):
+        b = _home_book()
+        for area in ("expenses", "vendors", "payroll", "accounts", "dashboard"):
+            h = home.build(b, {area}, TODAY)
+            tabs = {i.tab for i in h.all_items} - set(home.ACTIONS) - {""}
+            self.assertLessEqual(tabs, {area}, area)
+        self.assertEqual(home.build(b, {"accounts"}, TODAY).cash, D("5000"))
+
+    def test_features_off_show_nothing(self):
+        b = _home_book()
+        b.company.use_expenses = b.company.use_vendors = b.company.use_payroll = False
+        h = home.build(b, ALL, TODAY)
+        self.assertFalse({"expenses", "vendors", "payroll"} & {i.tab for i in h.all_items})
+        self.assertEqual(h.balances, [])
+
+
+class ItemTests(unittest.TestCase):
+    def setUp(self):
+        self.h = home.build(_home_book(), ALL, TODAY, backup_warning="Last backup 12 days ago")
+
+    def test_money(self):
+        m, last = self.h.month, self.h.last_month
+        self.assertEqual((m.start, m.end), (date(2026, 12, 1), TODAY))
+        self.assertEqual((last.start, last.end, last.revenue), (date(2026, 11, 1), date(2026, 11, 30), D("451.00")))
+        self.assertEqual([b.name for b in self.h.balances], ["Card", "Checking"])
+
+    def test_waiting(self):
+        [w] = self.h.waiting
+        self.assertIn("1 expense to review", w.text)
+        self.assertEqual((w.tab, w.amount), ("expenses", D("999")))
+
+    def test_bills_and_repeats(self):
+        due = {i.text.split(" (")[0].split(":")[0]: i for i in self.h.coming_due}
+        self.assertEqual(due["Phone Co"].level, home.LATE)                 # due 12/01, before today
+        self.assertEqual((due["Landlord"].level, due["Landlord"].when), (home.SOON, date(2026, 12, 15)))
+        self.assertNotIn("Insurer", due)                                    # more than 30 days off
+        self.assertNotIn("Old", due)                                        # not active
+        bill = due["Pay Ace Glass by check"]
+        self.assertEqual((bill.amount, bill.level), (D("700"), home.LATE))  # the oldest bill is over 30 days old
+        self.assertIn("2 bills", bill.text)
+
+    def test_unpaid_pay_period(self):
+        [p] = [i for i in self.h.coming_due if i.tab == "payroll"]
+        self.assertIn("11/23-11/29", p.text)
+        self.assertIn("Amy Bee", p.text)
+        for name in ("Cal Dee", "Own Er", "Gone Away"):   # paid, an owner, no longer here
+            self.assertNotIn(name, p.text)
+
+    def test_reminders(self):
+        r = [i.text for i in self.h.reminders]
+        self.assertTrue(r[0].startswith("Backups: Last backup 12 days ago"))   # late first
+        self.assertIn("Reconcile Checking through 10/31/2026 (never reconciled)", r)   # 6th: November's not due
+        self.assertFalse([t for t in r if t.startswith("Reconcile Card")])            # Card is through 10/31
+        self.assertTrue([t for t in r if t.startswith("Year-end checklist for 2026")])
+        [n] = [t for t in r if t.startswith("1099-NECs")]
+        self.assertIn("1 person at or over", n)
+        self.assertIn("no W-9 yet from Ace Glass", n)
+
+    def test_late_first(self):
+        levels = [home._ORDER[i.level] for i in self.h.coming_due]
+        self.assertEqual(levels, sorted(levels))
+        self.assertGreaterEqual(self.h.late, 3)
+
+    def test_after_the_10th_last_month_is_due(self):
+        h = home.build(_home_book(), {"accounts"}, date(2026, 12, 11))
+        self.assertIn("Reconcile Card through 11/30/2026 (last through 10/31/2026)", [i.text for i in h.reminders])
+
+    def test_estimated_tax(self):
+        b = _home_book()
+        b.sales.append(Sale("S9", date(2026, 6, 1), "I9", "Big", D("90000"), D("0"), D("0")))
+        h = home.build(b, {"dashboard"}, date(2026, 12, 20))
+        tax = [i for i in h.coming_due if "estimated tax" in i.text]
+        self.assertEqual([i.text[:2] for i in tax], ["Q1", "Q2", "Q3", "Q4"])   # nothing paid: three late
+        self.assertEqual([i.level for i in tax], [home.LATE] * 3 + [home.SOON])
+        self.assertEqual(tax[-1].when, date(2027, 1, 15))
+
+    def test_past_year_workbook(self):
+        b = _home_book()
+        h = home.build(b, ALL, date(2027, 3, 1))
+        self.assertEqual((h.month.start, h.month.end), (date(2026, 12, 1), date(2026, 12, 31)))
+        self.assertFalse([i for i in h.coming_due if i.tab == "payroll"])   # 2027's pay periods aren't this book's
+        [ye] = [i for i in h.reminders if i.text.startswith("Year-end")]
+        self.assertEqual(ye.level, home.LATE)
+
+
+if __name__ == "__main__":
+    unittest.main()
