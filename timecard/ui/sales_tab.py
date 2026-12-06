@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING, Callable
 
 from ..calc import ZERO
-from .. import calc, invoice_import, money, receipt_printer, receipt_watch, sales
+from .. import alldata_import, calc, invoice_import, money, paths, receipt_printer, receipt_watch, sales
 from ..models import Sale
 from .common import (
     F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, scaled, style_tree,
@@ -355,6 +355,7 @@ class SalesTab(PinLockable, ttk.Frame):
         self.v_find.trace_add("write", lambda *_: self.refresh())
         g = bar.group()
         ttk.Button(g, text="Sales Tax Report…", command=self.tax_report).pack(side="left")
+        ttk.Button(g, text="Check ALLDATA Export…", command=self.check_export).pack(side="left", padx=(6, 0))
         if receipt_watch.available():
             ttk.Button(g, text="Receipt Pop-up…", command=self.receipt_settings).pack(side="left", padx=(6, 0))
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLS], show="headings", selectmode="browse")
@@ -542,6 +543,60 @@ class SalesTab(PinLockable, ttk.Frame):
             return
         open_file(sales.render_tax_report(self.book, out, kind, n))
         self.app.status(f"Sales tax report saved: {out.name}")
+
+    def check_export(self) -> None:
+        """Check ALLDATA's sales export against this tab and offer each sale that was missed, one at a time."""
+        if self.book is None or self.locked:
+            return
+        path = filedialog.askopenfilename(parent=self, title="ALLDATA sales export",
+                                          initialdir=str(paths.downloads_dir()),
+                                          filetypes=[("CSV files", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            rows, problems = alldata_import.read_export(path)
+        except (OSError, alldata_import.ExportError) as exc:
+            messagebox.showerror("ALLDATA export", str(exc), parent=self)
+            return
+        book = self.book
+        found = alldata_import.check(book, rows, problems)
+        summary = (f"{found.rows} sale{'s' * (found.rows != 1)} in the export for {book.company.year}: "
+                   f"{found.found} already in TimeBooks, {len(found.missed)} missed.")
+        if found.other_year:
+            summary += f"\n{found.other_year} from other years weren't checked."
+        if found.problems:
+            summary += f"\n\nNot checked ({len(found.problems)}):\n" + "\n".join(found.problems[:8]) + (
+                f"\n…and {len(found.problems) - 8} more" if len(found.problems) > 8 else "")
+        if not found.missed:
+            messagebox.showinfo("ALLDATA export", summary + "\n\nEvery sale is in TimeBooks.", parent=self)
+            return
+        if not messagebox.askyesno("ALLDATA export", summary + "\n\nGo through the missed sales now? Each one "
+                                   "asks before it's added.", parent=self):
+            return
+        added, closed, name = 0, 0, Path(path).name
+        for i, row in enumerate(found.missed, start=1):
+            if money.is_closed(book, row.sale_date):
+                closed += 1
+                continue
+            answer = messagebox.askyesnocancel(
+                "Missed sale", f"Missed sale {i} of {len(found.missed)}\n\n"
+                f"Invoice {row.number}, {row.sale_date:%m/%d/%Y}\n{row.customer or 'No customer'}\n"
+                f"Sale {fmt_money(row.goods)} + tax {fmt_money(row.tax)} = {fmt_money(row.gross)}"
+                + ("\nUNPAID in ALLDATA" if row.unpaid else "")
+                + "\n\nThis sale isn't in TimeBooks. Add it?\n\nYes: add it.   No: skip it.   Cancel: stop here.",
+                parent=self)
+            if answer is None:
+                break
+            if answer:
+                book.sales.append(alldata_import.to_sale(row, sales.next_sale_id(book.sales), book.company, name))
+                added += 1
+        note = f" {closed} in closed months weren't offered." if closed else ""
+        if added:
+            sales.ensure_tax_category(book)
+            self._changed(f"Added {added} missed sale{'s' * (added != 1)} from the ALLDATA export (paid by "
+                          f"\"Other\": the export doesn't say).{note}")
+        else:
+            self.app.status(f"No missed sales added.{note}")
 
     def _changed(self, msg: str) -> None:
         self.app.mark_dirty()

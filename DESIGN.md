@@ -521,6 +521,13 @@ stored (collect W-9s).
   is printed, a "printed" one asked about). Setup is PowerShell run with an administrator's OK (UAC), offered once
   per PC when a workbook with Sales opens (settings `timebooks_printer`: "" / "done" / "declined"), again when the
   printer is gone or saves to an old folder (new drive letter), and any time from Sales > Receipt Pop-up.
+- **Check ALLDATA Export** (1.8; `alldata_import.py`, Sales tab button): reads ALLDATA's sales export (Sales.csv:
+  Document, InvDate, CustName, Acct, Goods, Tax, Gross, PayStatus) and checks it against the Sales tab. A sale is in
+  when its invoice number is there, or a sale with no number has the same date and total (each once). Only the
+  workbook's year; rows whose Goods + Tax isn't Gross are listed, not offered. Each missed sale is asked about on its
+  own ("This sale isn't in TimeBooks. Add it?" Yes / No / Cancel = stop). Added: Sale = Goods, tax = Tax, taxed
+  part = Tax / the Company rate (capped at the sale), paid by Other, note "Added from the ALLDATA export" (+ "UNPAID
+  in ALLDATA"), source "ALLDATA export <file>". Closed months aren't offered.
 - **Credit card total**: "Save this sale?" shows, large at the top, "Credit card total: $X" = the customer's
   total + `Company.card_fee_percent` (Company Settings > "Card fee shown (%)", default 3; 0 = not shown), to the
   cent (`sales.card_total`), so nobody works it out and the customer isn't surprised. Display only: the fee isn't
