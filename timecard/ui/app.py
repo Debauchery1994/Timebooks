@@ -156,6 +156,8 @@ class App(tk.Tk):
         self._inbox_ask: list[Path] = []         # on paper, waiting for "Save this sale?"
         self._forward_until = 0.0                # until then, an unnamed job on the receipt printer may be ours
         self._printer_setup: queue.Queue | None = None   # the administrator setup's result, while it runs
+        self._asking = False                     # a receipt pop-up is open (the loop keeps running under it)
+        self._inbox_current: Path | None = None  # the inbox receipt that pop-up is about
         self.start_receipt_watch()
 
         if load_last:
@@ -1393,6 +1395,9 @@ class App(tk.Tk):
             # a job arrives as a PrintJob, a printer that can't be watched (or stopped) as its message (str)
             self._receipt_watch = receipt_watch.PrinterWatch(printer, self._receipt_jobs.put, self._receipt_jobs.put)
             self._receipt_watch.start()
+        # 12/5: the pop-up was off on the shop PC and nothing said so; say what's on every time it (re)starts
+        log.info("Receipt pop-up %s; TimeBooks printer %s", f"on: watching {printer}" if self._receipt_watch
+                 else "off on this PC", f"on: {self._inbox.folder}" if self._inbox else "not set up on this PC")
         self._schedule_receipt_poll()
 
     def _schedule_receipt_poll(self) -> None:
@@ -1407,8 +1412,10 @@ class App(tk.Tk):
         """Runs on Tk's thread: take what the watcher and the TimeBooks printer's inbox saw and, while the app isn't
         waiting on the user for something else, ask about one receipt at a time (the TimeBooks printer's first: they
         come filled in). Always reschedules itself while there's a watcher, an inbox or a receipt left, whatever a
-        pop-up does."""
+        pop-up does. It's rescheduled before a pop-up opens, so receipts printed to the TimeBooks printer still reach
+        paper while the pop-up waits for an answer; the next pop-up waits for that one."""
         self._receipt_job = None
+        asking = False
         try:
             while True:
                 try:
@@ -1423,12 +1430,18 @@ class App(tk.Tk):
                 elif self.book is not None and self.book.company.use_sales:
                     self._receipt_pending += 1
             self._inbox_step()
+            if self._asking or app_busy(self):
+                return
             popup = bool(self.settings.data.get("receipt_popup"))
-            if self._inbox_ask and (self.book is not None or not popup) and not app_busy(self):
-                self._ask_inbox(self._inbox_ask.pop(0))
-            elif self._receipt_pending and not app_busy(self):
-                self._receipt_pending -= 1
-                self.sales_tab.receipt_printed()
+            inbox_next = bool(self._inbox_ask) and (self.book is not None or not popup)
+            if inbox_next or self._receipt_pending:
+                self._asking = asking = True
+                self._schedule_receipt_poll()   # keep printing while the pop-up waits
+                if inbox_next:
+                    self._ask_inbox(self._inbox_ask.pop(0))
+                else:
+                    self._receipt_pending -= 1
+                    self.sales_tab.receipt_printed()
         except tk.TclError:   # the app is closing
             return
         except Exception:  # noqa: BLE001 - one bad pop-up must not end the pop-up for the rest of the day
@@ -1436,6 +1449,8 @@ class App(tk.Tk):
             self.status("Receipt pop-up: something went wrong; see the log. The next receipt will ask again.",
                         error=True)
         finally:
+            if asking:
+                self._asking = False
             self._schedule_receipt_poll()
 
     # ----- the TimeBooks printer (1.8; receipt_printer.py, receipt_inbox.py)
@@ -1453,7 +1468,8 @@ class App(tk.Tk):
         if self.settings.data.get("timebooks_printer") != "done" or not receipt_printer.available():
             return
         self._inbox = receipt_inbox.Inbox(paths.receipt_inbox_dir())
-        self._inbox_ask.extend(self._inbox.files(receipt_inbox.PRINTED))
+        # the one being asked about now (setup can finish under its pop-up) mustn't be asked about twice
+        self._inbox_ask.extend(p for p in self._inbox.files(receipt_inbox.PRINTED) if p != self._inbox_current)
         for path in self._inbox.files(receipt_inbox.WAITING):
             self._forward(path)
 
@@ -1521,7 +1537,11 @@ class App(tk.Tk):
         if not self.settings.data.get("receipt_popup") or book is None or not book.company.use_sales:
             receipt_inbox.Inbox.remove(path)   # on paper already, and nobody asked for the pop-up
             return
-        outcome = self.sales_tab.receipt_printed(path)
+        self._inbox_current = path
+        try:
+            outcome = self.sales_tab.receipt_printed(path)
+        finally:
+            self._inbox_current = None
         if outcome == "closed":   # the workbook was closed while asking: ask again with the next one
             self._inbox_ask.append(path)
         elif outcome == "wrong_year":
