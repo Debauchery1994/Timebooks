@@ -1,9 +1,11 @@
 """The tax-professional pack (1.9): one folder for the year with everything a tax preparer asks for.
 
   <output>\\<Company> Tax Pack <year>\\
-      Tax Pack Summary <year>.pdf   income, expenses by Schedule C line, pay, mileage, vendor 1099 totals, things to
-                                    finish first
-      Tax Pack <year>.xlsx          the same summary, every expense counted, sales by month, 1099 totals, mileage log
+      Tax Pack Summary <year>.pdf   income, expenses by Schedule C line, pay, mileage, who may need a 1099-NEC,
+                                    things to finish first
+      Tax Pack <year>.xlsx          the same summary, every expense counted, sales by month, the 1099 list, mileage log
+      1099 Reference Sheet <year>.pdf   contractors and 1099 vendors with addresses, W-9s and amounts
+      Estimated Tax <year>.pdf      the quarterly estimate and the estimated tax payments recorded (esttax.py)
       Profit and Loss <year>.pdf, Spending <year>.pdf, Sales <year>.pdf   (reports.py)
       <Company> Annual Statements <year>.pdf / .xlsx                      (statements.py; left out when asked)
 
@@ -22,14 +24,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .calc import ZERO
-from . import calc, money, reports, vendors as vendors_mod
-from .models import Vendor
+from . import calc, esttax, money, reports, vendors as vendors_mod
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -79,6 +80,53 @@ class ScheduleLine:
 
 
 @dataclass
+class Recipient1099:
+    """Someone who may need a 1099-NEC for the year: a contractor paid on payroll checks or a vendor marked "send a
+    1099" (paid by check, cash or transfer; card payments are reported by the card companies)."""
+    payee_id: str
+    name: str
+    kind: str                     # "Contractor" | "Vendor"
+    address1: str
+    address2: str
+    amount: Decimal               # contractors: compensation (gross pay); vendors: paid by check, cash or transfer
+    w9_on_file: bool
+    tin_on_file: bool | None      # contractors: a tax ID is stored (encrypted); vendors: not kept (None)
+    threshold: Decimal
+
+    @property
+    def at_or_over(self) -> bool:
+        return self.amount >= self.threshold
+
+
+def recipients_1099(book: "TimecardBook", contractors: bool = True) -> list[Recipient1099]:
+    """Everyone paid this year who may need a 1099-NEC, those at or over the threshold first, then largest first.
+    Owners take draws, not pay, and are never listed. No tax ID numbers, only whether one is on file. Without
+    `contractors` (the Employees tab is locked), only vendors."""
+    from . import statements   # build_statements lives with the statement PDFs (layer 4); only its figures used
+
+    threshold = Decimal(str(book.company.form_1099_threshold))
+    out = []
+    for st in statements.build_statements(book) if contractors else []:
+        e = st.employee
+        if calc.is_owner(e) or st.gross <= 0:
+            continue
+        out.append(Recipient1099(e.employee_id, e.full_name, "Contractor", e.address1, e.address2, st.gross,
+                                 e.w9_on_file, bool(e.tin_enc), threshold))
+    for v, amount in vendors_mod.vendor_1099_totals(book, book.company.year):
+        out.append(Recipient1099(v.vendor_id, v.name, "Vendor", v.address1, v.address2, amount, v.w9_on_file, None,
+                                 threshold))
+    return sorted(out, key=lambda r: (not r.at_or_over, -r.amount, r.name.lower()))
+
+
+def form_1099_due(year: int) -> date:
+    """When the year's 1099-NECs go to the people paid and to the IRS: January 31, or the next weekday."""
+    d = date(year + 1, 1, 31)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+@dataclass
 class TaxPack:
     year: int
     company: str
@@ -91,7 +139,7 @@ class TaxPack:
     miles: Decimal = ZERO
     mileage_amount: Decimal = ZERO         # miles x each trip's logged rate
     trips: int = 0
-    vendor_1099: list[tuple[Vendor, Decimal]] = field(default_factory=list)
+    recipients_1099: list[Recipient1099] = field(default_factory=list)
     form_1099_threshold: Decimal = ZERO
     to_finish: list[str] = field(default_factory=list)       # things to sort out before handing it over
 
@@ -100,8 +148,8 @@ class TaxPack:
         return self.income - self.expenses - self.payroll
 
 
-def build(book: "TimecardBook") -> TaxPack:
-    """The year's pack figures (book.company.year)."""
+def build(book: "TimecardBook", contractors: bool = True) -> TaxPack:
+    """The year's pack figures (book.company.year); without `contractors`, what each one was paid is left out."""
     year = book.company.year
     pl = reports.profit_loss(book, "Year", 1)
     start, end = pl.start, pl.end
@@ -122,7 +170,7 @@ def build(book: "TimecardBook") -> TaxPack:
             r.miles += t.miles
             r.mileage_amount += t.amount
             r.trips += 1
-    r.vendor_1099 = vendors_mod.vendor_1099_totals(book, year)
+    r.recipients_1099 = recipients_1099(book, contractors)
     r.to_finish = _to_finish(book, r, start, end)
     return r
 
@@ -138,9 +186,9 @@ def _to_finish(book: "TimecardBook", r: TaxPack, start: date, end: date) -> list
     if closed is None or closed < end:
         out.append(f"The books aren't closed through {calc_date(end)}. Reconcile December and close the year "
                    "(Year-End Checklist) so nothing changes after the pack is made.")
-    for v, amount in r.vendor_1099:
-        if amount >= r.form_1099_threshold and not v.w9_on_file:
-            out.append(f"No W-9 on file for {v.name} (1099 vendor, paid {calc.fmt_money(amount)}).")
+    for p in r.recipients_1099:
+        if p.at_or_over and not p.w9_on_file:
+            out.append(f"No W-9 on file for {p.name} ({p.kind.lower()}, paid {calc.fmt_money(p.amount)}).")
     other = next((ln for ln in r.lines if ln.line == OTHER_LINE), None)
     named = [c for c, _a in other.parts if c != "Other"] if other else []
     if named:
@@ -170,17 +218,20 @@ def _safe(s: str) -> str:
 
 def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool = True) -> list[Path]:
     """Write the pack into '<out_dir>\\<Company> Tax Pack <year>' (made if needed; files there are replaced) and
-    return the files written, the summary first."""
+    return the files written, the summary first. Without `include_statements` (the Employees tab is locked), what
+    each person was paid is left out: no annual statements, and no contractors on the 1099 list."""
     from . import statements
 
     folder = Path(out_dir) / folder_name(book)
     folder.mkdir(parents=True, exist_ok=True)
     year = book.company.year
-    pack = build(book)
+    pack = build(book, contractors=include_statements)
     files = [render_summary(book, pack, folder / f"Tax Pack Summary {year}.pdf", include_statements),
              export_xlsx(book, pack, folder / f"Tax Pack {year}.xlsx"),
              reports.render_profit_loss(book, folder / f"Profit and Loss {year}.pdf", "Year", 1),
-             reports.render_spending(book, folder / f"Spending {year}.pdf", "Year", 1)]
+             reports.render_spending(book, folder / f"Spending {year}.pdf", "Year", 1),
+             render_1099_sheet(book, folder / f"1099 Reference Sheet {year}.pdf", include_statements),
+             esttax.render(book, folder / f"Estimated Tax {year}.pdf")]
     if pack.sales_count:
         files.append(reports.render_sales_report(book, folder / f"Sales {year}.pdf", "Year", 1))
     if include_statements:
@@ -229,20 +280,15 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
         story.append(body("No trips in the Mileage log."))
     story.append(Spacer(1, 0.2 * inch))
 
-    story.append(Paragraph("Vendors who get a 1099", head))
-    if pack.vendor_1099:
-        rows = [["Vendor", "W-9 on file", "Paid (check, cash, transfer)", f"{m(pack.form_1099_threshold)} or more"]]
-        rows += [[body(v.name), "Yes" if v.w9_on_file else "No", m(a), "Yes" if a >= pack.form_1099_threshold else ""]
-                 for v, a in pack.vendor_1099]
-        story.append(reports.pdf_table(book, rows, [2.8, 0.9, 1.8, 1.0], text_cols=2, total_row=False))
-    else:
-        story.append(body("No vendors are marked “send a 1099”, or none were paid by check, cash or transfer."))
-    story.append(Spacer(1, 0.2 * inch))
+    story.append(Paragraph(f"Who may need a 1099-NEC (due {calc_date(form_1099_due(pack.year))})", head))
+    story += [recipients_table(book, pack.recipients_1099, pack.form_1099_threshold), Spacer(1, 0.2 * inch)]
 
-    files = ["Tax Pack (Excel): this summary, every expense counted, sales by month, 1099 totals, mileage log",
+    files = ["Tax Pack (Excel): this summary, every expense counted, sales by month, the 1099 list, mileage log",
+             "1099 Reference Sheet: who may need a 1099-NEC, with addresses and W-9s",
              "Profit and Loss, with a month-by-month table", "Spending by category, vendor and month"]
     if pack.sales_count:
         files.append("Sales by month, customer and how they paid")
+    files.append("Estimated Tax: the quarterly estimate and the estimated tax payments recorded")
     if with_statements:
         files.append("Annual Statements (PDF and Excel): what each person was paid; no pay rates or tax ID numbers")
     story.append(Paragraph("In this folder", head))
@@ -321,13 +367,14 @@ def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Pa
     wsales.append(["Total", sr.count, float(sr.income), float(sr.sales_tax), float(sr.total)])
     formats(wsales, money_cols=(3, 4, 5))
 
-    wv = wb.create_sheet("Vendor 1099")
-    sheet(wv, ["VendorID", "Name", "Address1", "Address2", "PaidByCheckCashTransfer", "W9OnFile",
-               "AtOrOver1099Threshold"], [10, 28, 28, 26, 16, 10, 12])
-    for v, amount in pack.vendor_1099:
-        wv.append([v.vendor_id, v.name, v.address1, v.address2, float(amount), "Yes" if v.w9_on_file else "No",
-                   "Yes" if amount >= pack.form_1099_threshold else "No"])
-    formats(wv, money_cols=(5,))
+    wv = wb.create_sheet("1099 list")
+    sheet(wv, ["PayeeID", "Name", "Type", "Address1", "Address2", "Amount", "W9OnFile", "TaxIdOnFile",
+               "AtOrOver1099Threshold"], [10, 28, 11, 28, 26, 14, 10, 11, 12])
+    for p in pack.recipients_1099:
+        tin = "" if p.tin_on_file is None else ("Yes" if p.tin_on_file else "No")
+        wv.append([p.payee_id, p.name, p.kind, p.address1, p.address2, float(p.amount),
+                   "Yes" if p.w9_on_file else "No", tin, "Yes" if p.at_or_over else "No"])
+    formats(wv, money_cols=(6,))
 
     wm = wb.create_sheet("Mileage")
     sheet(wm, ["Date", "Person", "Purpose", "From", "To", "Miles", "Rate", "Amount"], [12, 22, 30, 22, 22, 9, 9, 12])
@@ -342,3 +389,51 @@ def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Pa
     wb.save(out)
     return out
 
+
+
+def recipients_table(book: "TimecardBook", recipients: list[Recipient1099], threshold: Decimal):
+    """The 1099 list as a PDF table (or a line saying there's nobody)."""
+    body = reports.pdf_cell
+    if not recipients:
+        return body("Nobody: no contractors were paid on payroll checks, and no vendor marked \u201csend a 1099\u201d "
+                    "was paid by check, cash or transfer.")
+    rows = [["Name", "Type", "W-9", "Tax ID", "Paid", f"{_money(threshold)}+"]]
+    for p in recipients:
+        address = ", ".join(a for a in (p.address1, p.address2) if a.strip())
+        name = [body(p.name)] + ([body(address, grey=True)] if address else [])
+        rows.append([name, p.kind, "Yes" if p.w9_on_file else "No",
+                     "" if p.tin_on_file is None else ("On file" if p.tin_on_file else "No"), _money(p.amount),
+                     "Yes" if p.at_or_over else ""])
+    return reports.pdf_table(book, rows, [2.9, 0.9, 0.5, 0.7, 1.0, 0.7], text_cols=4, total_row=False)
+
+
+def render_1099_sheet(book: "TimecardBook", out_path: str | Path, contractors: bool = True) -> Path:
+    """The 1099 reference sheet for the tax preparer: who may need a 1099-NEC, where to send it, and the deadline."""
+    from html import escape
+
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Paragraph, Spacer
+
+    year = book.company.year
+    threshold = Decimal(str(book.company.form_1099_threshold))
+    people = recipients_1099(book, contractors)
+    head, note = reports.pdf_styles()
+    over = [p for p in people if p.at_or_over]
+    story = [Paragraph(escape(f"{len(over)} at or over {_money(threshold)}; 1099-NECs due to them and the IRS by "
+                              f"{calc_date(form_1099_due(year))}"), head), Spacer(1, 0.08 * inch),
+             recipients_table(book, people, threshold), Spacer(1, 0.2 * inch)]
+    missing = [p.name for p in over if not p.w9_on_file]
+    if missing:
+        story += [Paragraph("Ask for a W-9", head), reports.pdf_cell(", ".join(missing)), Spacer(1, 0.2 * inch)]
+    notes = ([] if contractors else ["Contractors are left out: the Employees tab was locked when this was made."]) + [
+        "Contractors: compensation on the year's payroll checks (gross pay, by check date; voided checks left out). "
+        "Reimbursements and other additions to a check aren't compensation.",
+        "Vendors: only those marked \u201csend a 1099\u201d on the Vendors tab, paid by check, cash or bank transfer. "
+        "Card and payment-app payments are reported by the card companies, not on a 1099-NEC. Payments to "
+        "corporations usually don't need one, except to attorneys.",
+        f"The {_money(threshold)} threshold is set in Company Settings (Pay); confirm it each year. Tax ID numbers "
+        "aren't printed: they're on the W-9s.",
+        "This is a list from your books for your tax professional, not tax advice."]
+    story += [Paragraph(escape(t), note) for t in notes]
+    return reports.render_story(book, out_path, f"1099 Reference Sheet  {year}", date(year, 1, 1),
+                                date(year, 12, 31), story)

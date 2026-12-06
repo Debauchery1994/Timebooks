@@ -556,7 +556,7 @@ stored (collect W-9s).
   table. Saved to the output folder like the other reports.
 
 ## 1.9: Spending and sales reports
-- Dashboard > **Spending…** and **Sales…**, beside Profit & Loss… and with the same period picker: PDFs for a month,
+- Dashboard > Reports > **Spending…** and **Sales…**, with the same period picker as Profit & Loss: PDFs for a month,
   a quarter or the year, saved to the output folder. `reports.spent_parts` is the one rule for which expense parts
   count (approved, not the "Sales tax" category, blank category = "Other"), shared with the P&L; tests hold the
   spending total equal to the P&L's expenses and the sales total equal to its income.
@@ -569,16 +569,41 @@ stored (collect W-9s).
   how they paid (Card, Cash, Check, Other, then anything else typed).
 - Nothing new in the workbook.
 
+## 1.9: Reports menu
+- The Dashboard's reports are under one **Reports ▾** button: Profit & Loss…, Spending…, Sales…, then Estimated Tax,
+  1099 Reference Sheet and Tax Pack…. All are behind the Dashboard's PIN lock; what shows a contractor's pay (the
+  1099 sheet, the annual statements and contractors on the tax pack's 1099 list) also needs the Employees tab
+  unlocked.
+
+## 1.9: Estimated tax and the 1099 reference sheet
+- Reports > **Estimated Tax** (`esttax.py`): a PDF of the workbook year's federal estimated tax by Form 1040-ES
+  quarter. Profit = the P&L profit; until the year is over the whole year is projected from the profit so far (per
+  day). Self-employment tax = 15.3% of 92.35% of the profit (12.4% up to the year's Social Security wage base,
+  `esttax.SS_WAGE_BASE`; none under $400). Income tax = (profit - half the SE tax) x **est_tax_rate** (Company
+  Settings > Pay; the owner's rate from the tax professional; default 12). To pay by each due date: a quarter of the
+  smaller of 90% of this year's tax and 100% (110% with **est_tax_110**) of **est_tax_last_year** (0 = not set),
+  cumulative, less what's paid. Due Apr 15, Jun 15, Sep 15 and Jan 15, moved past weekends, MLK Day and DC
+  Emancipation Day. Not included: state tax, other income, QBI, Additional Medicare; the report says so.
+- Payments: Accounts > Money Out, kind **Estimated tax** (`money.ESTIMATED_TAX`; kept out of profit and loss like
+  owner draws). The memo "2026 Q1" or "Q1 2026" says which quarter; otherwise the quarter whose due date comes next,
+  and January counts for last year's Q4. The Accounts tab's owner line shows the year's total.
+- Reports > **1099 Reference Sheet** (`taxpack.recipients_1099`, `render_1099_sheet`): contractors paid on payroll
+  checks (compensation = gross pay; owners never) and vendors marked "send a 1099" (paid by check, cash or transfer),
+  with address, W-9, whether a tax ID is on file (never the number), amount and the threshold; who still needs a
+  W-9; due January 31 (next weekday). Also in the tax pack, with the Estimated Tax PDF.
+- Schema 11 (1.9): the "Estimated tax" kind; est_tax_rate, est_tax_last_year, est_tax_110.
+
 ## 1.9: Tax pack
-- Dashboard > **Tax Pack…** (`taxpack.py`): the workbook's year as a folder `<Company> Tax Pack <year>` in the output
+- Dashboard > Reports > **Tax Pack…** (`taxpack.py`): the workbook's year as a folder `<Company> Tax Pack <year>` in the output
   folder (made again = files replaced), then the folder opens:
   - **Tax Pack Summary <year>.pdf**: "Before handing this over" (unreviewed scanned expenses, books not closed through
     Dec 31, 1099 vendors at or over the threshold with no W-9, categories that went to line 27a); income and
     expenses on Schedule C lines; mileage; vendors who get a 1099; what's in the folder.
   - **Tax Pack <year>.xlsx**: Summary (line, category, amount), Expenses (every counted expense part with its line),
-    Sales by month, Vendor 1099, Mileage.
-  - Profit and Loss, Spending and (if there were sales) Sales PDFs for the year, and the Annual Statements PDF and
-    Excel, which are left out while the Employees tab is locked (they show what each person was paid).
+    Sales by month, 1099 list (contractors and vendors), Mileage.
+  - Profit and Loss, Spending, (if there were sales) Sales, 1099 Reference Sheet and Estimated Tax PDFs for the year,
+    and the Annual Statements PDF and Excel. While the Employees tab is locked the statements and the contractors on
+    the 1099 list are left out (they show what each person was paid).
 - Schedule C: line 1 = sales before tax. Each expense category goes on a line by its name (`taxpack.CATEGORY_LINES`:
   the default categories, matched ignoring case, spacing, punctuation and "&" vs "and"); any other category goes to
   line 27a "Other expenses" and is listed by name for the tax professional. Gross pay on payroll checks is shown on

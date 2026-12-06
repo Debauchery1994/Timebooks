@@ -96,7 +96,8 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #       sales settings
 #  10 = 1.7: Employees FullWeekHours; TimeLog HoursType "Unpaid leave" / "No call no show" (an older copy would pay
 #       a whole unpaid week's salary); lock_dashboard and card_fee_percent settings
-SCHEMA_VERSION = 10
+#  11 = 1.9: AccountEntries kind "Estimated tax"; est_tax_rate, est_tax_last_year and est_tax_110 settings
+SCHEMA_VERSION = 11
 META_KEYS = ("schema_version", "app_version")
 
 # Hours WORKED (column I): 0 for PTO/Holiday/Sick/Closed (L); the typed salary hours (K) when set; else the three

@@ -82,6 +82,8 @@ class EntryDialog(ModalDialog):
         self.v_hint.set({
             "Owner contribution": "Money the owner put into the business. Not income: it stays out of profit and loss.",
             "Owner draw": "Money the owner took out for themselves. Not an expense: it stays out of profit and loss.",
+            "Estimated tax": "The owner's quarterly estimated tax payment (Form 1040-ES). Not an expense. Put the "
+                             "year and quarter in the memo, e.g. 2026 Q1, so the Estimated Tax report counts it.",
             "Loan received": "Borrowed money coming in. Not income.",
             "Loan payment": "Paying a loan back (the part that isn't interest; record interest as an expense).",
             "Transfer": "Moving money between your own accounts: out of one, into the other.",
@@ -438,13 +440,14 @@ class AccountsTab(PinLockable, ttk.Frame):
 
     def _owner_totals(self) -> None:
         year = self.book.company.year
-        tot = {k: ZERO for k in money.OWNER_KINDS + money.LOAN_KINDS}
+        tot = {k: ZERO for k in money.OWNER_KINDS + money.LOAN_KINDS + (money.ESTIMATED_TAX,)}
         for m in self.book.account_entries:
             if m.kind in tot and m.entry_date.year == year and not m.carried:
                 tot[m.kind] += m.amount
         self.v_owner.set(f"{year} (kept out of profit and loss): owner draws {fmt_money(tot['Owner draw'])}, "
                          f"owner contributions {fmt_money(tot['Owner contribution'])}, loans received "
-                         f"{fmt_money(tot['Loan received'])}, loan payments {fmt_money(tot['Loan payment'])}")
+                         f"{fmt_money(tot['Loan received'])}, loan payments {fmt_money(tot['Loan payment'])}, estimated tax "
+                         f"{fmt_money(tot[money.ESTIMATED_TAX])}")
 
     def fill_register(self) -> None:
         self.tree.delete(*self.tree.get_children())

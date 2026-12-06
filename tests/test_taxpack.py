@@ -75,7 +75,9 @@ class ScheduleCTests(unittest.TestCase):
 
     def test_1099_and_things_to_finish(self):
         p = taxpack.build(_pack_book())
-        self.assertEqual([(v.name, a) for v, a in p.vendor_1099], [("Joe's Welding", D("900")), ("Ace Glass", D("650"))])
+        self.assertEqual([(r.name, r.kind, r.amount) for r in p.recipients_1099],
+                         [("Joe's Welding", "Vendor", D("900")), ("Ace Glass", "Vendor", D("650")),
+                          ("E1", "Contractor", D("400.00"))])   # paid on a check, though no longer on the list
         text = "\n".join(p.to_finish)
         self.assertIn("1 scanned expense ($999.00) not reviewed", text)
         self.assertIn("aren't closed through 12/31/2026", text)
@@ -96,7 +98,38 @@ class ScheduleCTests(unittest.TestCase):
             money.closed_through = orig
 
 
-class ExportTests(unittest.TestCase):
+class Form1099Tests(unittest.TestCase):
+    def setUp(self):
+        from timecard.models import Employee
+        self.b = _pack_book()
+        self.b.employees["E1"] = Employee("E1", "Amy", "Bee", address1="1 Main St", w9_on_file=True, tin_enc="x")
+        self.b.employees["E3"] = Employee("E3", "Own", "Er", pay_type="Owner")
+
+    def test_contractors_and_vendors(self):
+        rows = taxpack.recipients_1099(self.b)
+        self.assertEqual([(r.name, r.kind, r.amount, r.at_or_over) for r in rows],
+                         [("Joe's Welding", "Vendor", D("900"), True), ("Ace Glass", "Vendor", D("650"), True),
+                          ("Amy Bee", "Contractor", D("400.00"), False)])
+        amy = rows[2]
+        self.assertEqual((amy.address1, amy.w9_on_file, amy.tin_on_file), ("1 Main St", True, True))
+        self.assertIsNone(rows[0].tin_on_file)        # vendors' tax IDs aren't kept
+        self.assertNotIn("Own Er", [r.name for r in rows])
+
+    def test_locked_employees_leaves_contractors_out(self):
+        self.assertEqual({r.kind for r in taxpack.recipients_1099(self.b, contractors=False)}, {"Vendor"})
+        with tempfile.TemporaryDirectory() as tmp:
+            files = taxpack.export(self.b, tmp, include_statements=False)
+            wb = openpyxl.load_workbook([f for f in files if f.suffix == ".xlsx"][0])
+            try:
+                self.assertNotIn("Amy Bee", [r[1] for r in wb["1099 list"].iter_rows(min_row=2, values_only=True)])
+            finally:
+                wb.close()
+
+    def test_due_date(self):
+        self.assertEqual(taxpack.form_1099_due(2026), date(2027, 2, 1))   # Jan 31, 2027 is a Sunday
+        self.assertEqual(taxpack.form_1099_due(2025), date(2026, 2, 2))   # Jan 31, 2026 is a Saturday
+        self.assertEqual(taxpack.form_1099_due(2027), date(2028, 1, 31))  # a Monday
+
     def test_folder(self):
         b = _pack_book()
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,7 +137,8 @@ class ExportTests(unittest.TestCase):
             folder = Path(tmp) / "Shop Tax Pack 2026"
             self.assertEqual(files[0], folder / "Tax Pack Summary 2026.pdf")
             names = {f.name for f in files}
-            for n in ("Tax Pack 2026.xlsx", "Profit and Loss 2026.pdf", "Spending 2026.pdf", "Sales 2026.pdf"):
+            for n in ("Tax Pack 2026.xlsx", "Profit and Loss 2026.pdf", "Spending 2026.pdf", "Sales 2026.pdf",
+                      "1099 Reference Sheet 2026.pdf", "Estimated Tax 2026.pdf"):
                 self.assertIn(n, names)
             for f in files:
                 self.assertEqual(f.parent, folder)
@@ -126,7 +160,7 @@ class ExportTests(unittest.TestCase):
             out = taxpack.export_xlsx(b, taxpack.build(b), Path(tmp) / "pack.xlsx")
             wb = openpyxl.load_workbook(out)
             try:
-                self.assertEqual(wb.sheetnames, ["Summary", "Expenses", "Sales by month", "Vendor 1099", "Mileage"])
+                self.assertEqual(wb.sheetnames, ["Summary", "Expenses", "Sales by month", "1099 list", "Mileage"])
                 rows = list(wb["Expenses"].iter_rows(min_row=2, values_only=True))
                 pl = reports.profit_loss(b, "Year", 1)
                 self.assertAlmostEqual(sum(r[5] for r in rows), float(pl.expenses), places=2)

@@ -7,7 +7,7 @@ from datetime import date
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
-from .. import calc, dashboard, reports, sales, taxpack
+from .. import calc, dashboard, esttax, reports, sales, taxpack
 from .charts import ColumnChart, RowChart
 from .common import FlowFrame, fmt_hours, fmt_money, open_file, scroll_page, style_tree
 from .dialogs import PeriodDialog
@@ -61,10 +61,17 @@ class DashboardTab(PinLockable, ttk.Frame):
         ttk.Button(g, text="▶", width=3, command=lambda: self.move(1)).pack(side="left")
         ttk.Button(g, text="Today", command=self.go_today).pack(side="left", padx=(8, 0))
         g = bar.group()
-        ttk.Button(g, text="Profit & Loss…", command=self.profit_loss).pack(side="left")
-        ttk.Button(g, text="Spending…", command=self.spending).pack(side="left", padx=(4, 0))
-        ttk.Button(g, text="Sales…", command=self.sales_report).pack(side="left", padx=(4, 0))
-        ttk.Button(g, text="Tax Pack…", command=self.tax_pack).pack(side="left", padx=(4, 0))
+        reports_btn = ttk.Menubutton(g, text="Reports ▾")
+        menu = tk.Menu(reports_btn, tearoff=0)
+        menu.add_command(label="Profit & Loss…", command=self.profit_loss)
+        menu.add_command(label="Spending…", command=self.spending)
+        menu.add_command(label="Sales…", command=self.sales_report)
+        menu.add_separator()
+        menu.add_command(label="Estimated Tax", command=self.estimated_tax)
+        menu.add_command(label="1099 Reference Sheet", command=self.sheet_1099)
+        menu.add_command(label="Tax Pack…", command=self.tax_pack)
+        reports_btn["menu"] = menu
+        reports_btn.pack(side="left")
 
         self.views = ttk.Notebook(self)
         self.views.pack(fill="both", expand=True, pady=(8, 0))
@@ -217,6 +224,34 @@ class DashboardTab(PinLockable, ttk.Frame):
         """Sales by month, customer and how they paid as a PDF (reports.py, 1.9)."""
         self._report("Sales", "Sales", "Sales", reports.render_sales_report)
 
+    def estimated_tax(self) -> None:
+        """This year's quarterly estimated tax as a PDF (esttax.py, 1.9). Rates are set in Company Settings (Pay);
+        payments are Accounts > Money Out entries of kind "Estimated tax"."""
+        book = self.book
+        if book is None or self.locked:
+            return
+        out = self.app.output_path(f"Estimated Tax {book.company.year}.pdf")
+        if out is None:
+            return
+        open_file(esttax.render(book, out))
+        self.app.status(f"Estimated tax saved: {out.name}")
+
+    def sheet_1099(self) -> None:
+        """Who may need a 1099-NEC this year, as a PDF (taxpack.py, 1.9). It shows what contractors were paid, so
+        it needs the Employees tab unlocked."""
+        book = self.book
+        if book is None or self.locked:
+            return
+        if self.app.employees_tab.locked:
+            messagebox.showinfo("1099 Reference Sheet", "The sheet shows what each contractor was paid. Unlock the "
+                                "Employees tab first, then try again.", parent=self)
+            return
+        out = self.app.output_path(f"1099 Reference Sheet {book.company.year}.pdf")
+        if out is None:
+            return
+        open_file(taxpack.render_1099_sheet(book, out))
+        self.app.status(f"1099 reference sheet saved: {out.name}")
+
     def tax_pack(self) -> None:
         """The year's folder for a tax professional (taxpack.py, 1.9), then open it. Annual statements show what
         each person was paid, so they're only included while the Employees tab is unlocked."""
@@ -233,8 +268,8 @@ class DashboardTab(PinLockable, ttk.Frame):
                 f"A folder \"{taxpack.folder_name(book)}\" in the output folder with a summary, Profit & Loss, "
                 "Spending and Sales reports and an Excel workbook"
                 + (", and the annual statements." if with_statements else
-                   ".\n\nThe annual statements are left out while the Employees tab is locked; unlock it first "
-                   "to include them.")
+                   ".\n\nThe annual statements and contractors' 1099 amounts are left out while the Employees tab "
+                   "is locked; unlock it first to include them.")
                 + "\n\nMaking it again replaces the files in that folder.", parent=self):
             return
         try:
@@ -243,7 +278,7 @@ class DashboardTab(PinLockable, ttk.Frame):
             messagebox.showerror("Tax Pack", "A file in the tax pack folder is open in another program. Close it "
                                  "and try again.", parent=self)
             return
-        pack = taxpack.build(book)
+        pack = taxpack.build(book, contractors=with_statements)
         if pack.to_finish:
             messagebox.showinfo("Tax Pack", "The tax pack is ready. Before handing it over:\n\n"
                                 + "\n\n".join("• " + t for t in pack.to_finish), parent=self)

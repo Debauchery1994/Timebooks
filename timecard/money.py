@@ -33,12 +33,14 @@ KINDS = {
     "Loan received": 1,
     "Interest earned": 1,
     "Owner draw": -1,
+    "Estimated tax": -1,     # the owner's quarterly estimated tax payment (1.9, esttax.py); not a business cost
     "Loan payment": -1,
     "Transfer": -1,          # out of this account, into to_account_id
     "Other money in": 1,
     "Other money out": -1,
 }
 OWNER_KINDS = ("Owner contribution", "Owner draw")
+ESTIMATED_TAX = "Estimated tax"
 LOAN_KINDS = ("Loan received", "Loan payment")
 CARRIED_KIND = "Uncleared from last year"
 

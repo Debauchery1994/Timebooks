@@ -53,6 +53,12 @@ class Company:
     form_1099_threshold: float = 2000.0
     # IRS standard mileage rate ($ per business mile) for the Mileage log; confirm each year with a tax professional.
     mileage_rate: float = 0.70
+    # Estimated tax helper (1.9, esttax.py): the owner's federal income tax rate on the business profit (percent; an
+    # estimate to set with the tax professional), last year's total federal tax (0 = not set) for the "safe harbor",
+    # and whether 110% of it applies (last year's adjusted gross income was over $150,000).
+    est_tax_rate: float = 12.0
+    est_tax_last_year: float = 0.0
+    est_tax_110: bool = False
     # Time off: the hours a PTO / Holiday / Sick day fills in on the Time Card when that type is chosen (the day can
     # still be changed, e.g. 4 for a half day), and whether hourly people are paid for those hours at their regular
     # rate. Salaried pay never changes. A "Closed" day (business closed) is always 0 hours and unpaid for hourly.
