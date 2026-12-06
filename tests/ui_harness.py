@@ -35,6 +35,7 @@ from timecard.models import Company  # noqa: E402 - after the settings folder is
 from timecard.storage import TimecardBook  # noqa: E402
 
 asked: list[tuple[str, str, str]] = []   # (kind, title, message) of every message box shown
+_originals: dict = {}                    # dialog class -> its own show(), before answer() wrapped it
 _replies: dict[str, list] = {}
 
 
@@ -75,7 +76,7 @@ def answer(dialog_class, act: Callable, delay_ms: int = 400) -> list:
     d.ok()). If it's still open after act (OK was refused), it's cancelled so the check can't hang. Returns the list
     of dialogs seen."""
     seen: list = []
-    orig = dialog_class.show
+    orig = _originals.setdefault(dialog_class, dialog_class.show)   # calling answer() again replaces, never stacks
 
     def show(self):
         def go():
@@ -138,6 +139,8 @@ def close(app) -> None:
     """Close without the "save changes?" question (the workbook is a temp copy)."""
     app._dirty = False
     try:
+        for job in app.tk.call("after", "info"):   # timers that would fire after the window is gone
+            app.after_cancel(job)
         app.destroy()
     except Exception:  # noqa: BLE001
         pass
