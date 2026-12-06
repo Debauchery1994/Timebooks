@@ -9,7 +9,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..calc import ZERO
-from .. import branding, calc
+from .. import branding, calc, esttax
 from .clock_dialog import set_starts_with_windows, starts_with_windows, startup_supported
 from .common import (
     CHECK_LAYOUTS, F, MANUAL_FIELDS, P, ScrollFrame, _appearance, is_salaried, log, logo_photo, scaled, tag_role,
@@ -21,6 +21,11 @@ if TYPE_CHECKING:
 
 MICR_FONT_URL = "https://github.com/alerque/gnumicr"   # GnuMICR: free (GPL); download GnuMICR.ttf there
 
+
+# Where each settings section sits in the two-column layout (row, column); one column at large text sizes.
+SECTION_GRID = {"Company": (0, 0), "Bank": (1, 0), "Branding": (2, 0), "Pay": (0, 1), "Checks": (1, 1),
+                "Time off": (2, 1), "Locked by PIN": (3, 0), "Features": (3, 1), "Estimated tax": (4, 0)}
+SECTION_ROWS = 1 + max(r for r, _c in SECTION_GRID.values())
 
 class CompanyTab(PinLockable, ttk.Frame):
     pin_key = ""   # always locked: the Locked by PIN switches and bank numbers live here
@@ -55,9 +60,15 @@ class CompanyTab(PinLockable, ttk.Frame):
         ("Pay", "overtime_multiplier", "Overtime multiplier", "float", None),
         ("Pay", "form_1099_threshold", "1099 review threshold ($)", "float", None),
         ("Pay", "mileage_rate", "Mileage rate ($ per mile)", "float", None),
-        ("Pay", "est_tax_rate", "Estimated tax: income tax rate (%)", "float", None),
-        ("Pay", "est_tax_last_year", "Estimated tax: last year's total tax ($)", "float", None),
-        ("Pay", "est_tax_110", "Estimated tax", "bool", "Use 110% of last year's tax (income over $150,000)"),
+        ("Estimated tax", "est_tax_filing_status", "Filing status", "radio",
+         [(st, st) for st in esttax.FILING_STATUSES]),
+        ("Estimated tax", "est_tax_other_income", "Other taxable income this year ($)", "float", None),
+        ("Estimated tax", "est_tax_withholding", "Tax withheld from it ($)", "float", None),
+        ("Estimated tax", "est_tax_deductions", "Itemized deductions ($; 0 = standard)", "float", None),
+        ("Estimated tax", "est_tax_credits", "Tax credits ($)", "float", None),
+        ("Estimated tax", "est_tax_last_year", "Last year's total tax ($)", "float", None),
+        ("Estimated tax", "est_tax_110", "Last year's income", "bool",
+         "Over $150,000 ($75,000 married filing separately): use 110%"),
         ("Pay", "clock_enabled", "Phone clock-in", "bool", "Clock in / out from a phone (QR on the Time Card tab)"),
         ("Pay", "clock_port", "Clock-in port", "int", None),
         ("Time off", "pto_hours", "PTO day (hours)", "float", None),
@@ -117,10 +128,8 @@ class CompanyTab(PinLockable, ttk.Frame):
         sf.pack(fill="both", expand=True)
         body = sf.inner
         frames: dict[str, ttk.Frame] = {}
-        layout = {"Company": (0, 0), "Bank": (1, 0), "Branding": (2, 0), "Pay": (0, 1), "Checks": (1, 1),
-                  "Time off": (2, 1), "Locked by PIN": (3, 0), "Features": (3, 1)}
         rows: dict[str, int] = {}
-        for section, (r, c) in layout.items():
+        for section, (r, c) in SECTION_GRID.items():
             lf = ttk.LabelFrame(body, text=section, padding=12)
             lf.grid(row=r, column=c, sticky="nsew", padx=6, pady=6)
             lf.columnconfigure(1, weight=1)
@@ -131,7 +140,7 @@ class CompanyTab(PinLockable, ttk.Frame):
 
         # collapsed "Advanced" group for the (unused for contractors) withholding percentages
         adv_outer = ttk.Frame(body, padding=(6, 4))
-        adv_outer.grid(row=4, column=0, columnspan=2, sticky="ew")
+        adv_outer.grid(row=SECTION_ROWS, column=0, columnspan=2, sticky="ew")
         self.section_frames = frames
         self.adv_outer = adv_outer
         self._sections_single = None
@@ -442,16 +451,15 @@ class CompanyTab(PinLockable, ttk.Frame):
         self._sections_single = single
         f = self.section_frames
         if single:
-            order = ("Company", "Bank", "Branding", "Pay", "Time off", "Checks", "Features", "Locked by PIN")
+            order = ("Company", "Bank", "Branding", "Pay", "Estimated tax", "Time off", "Checks", "Features",
+                     "Locked by PIN")
             for i, name in enumerate(order):
                 f[name].grid_configure(row=i, column=0)
             self.adv_outer.grid_configure(row=len(order), column=0, columnspan=1)
         else:
-            for name, (r, c) in {"Company": (0, 0), "Bank": (1, 0), "Branding": (2, 0), "Pay": (0, 1),
-                                 "Checks": (1, 1), "Time off": (2, 1), "Locked by PIN": (3, 0),
-                                 "Features": (3, 1)}.items():
+            for name, (r, c) in SECTION_GRID.items():
                 f[name].grid_configure(row=r, column=c)
-            self.adv_outer.grid_configure(row=4, column=0, columnspan=2)
+            self.adv_outer.grid_configure(row=SECTION_ROWS, column=0, columnspan=2)
 
     def _update_layout_state(self) -> None:
         manual = self.vars.get("check_layout") is not None and self.vars["check_layout"].get() == "manual_3up"

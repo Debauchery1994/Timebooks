@@ -577,13 +577,23 @@ stored (collect W-9s).
 
 ## 1.9: Estimated tax and the 1099 reference sheet
 - Reports > **Estimated Tax** (`esttax.py`): a PDF of the workbook year's federal estimated tax by Form 1040-ES
-  quarter. Profit = the P&L profit; until the year is over the whole year is projected from the profit so far (per
-  day). Self-employment tax = 15.3% of 92.35% of the profit (12.4% up to the year's Social Security wage base,
-  `esttax.SS_WAGE_BASE`; none under $400). Income tax = (profit - half the SE tax) x **est_tax_rate** (Company
-  Settings > Pay; the owner's rate from the tax professional; default 12). To pay by each due date: a quarter of the
-  smaller of 90% of this year's tax and 100% (110% with **est_tax_110**) of **est_tax_last_year** (0 = not set),
-  cumulative, less what's paid. Due Apr 15, Jun 15, Sep 15 and Jan 15, moved past weekends, MLK Day and DC
-  Emancipation Day. Not included: state tax, other income, QBI, Additional Medicare; the report says so.
+  quarter, worked like the 1040-ES worksheet for the owner's household. Business profit = the P&L profit; until the
+  year is over the whole year is projected from the profit so far (per day). Self-employment tax = 12.4% of 92.35%
+  of the profit up to the Social Security wage base plus 2.9% of all of it (none under $400); Additional Medicare
+  0.9% over $200,000 / $250,000 joint / $125,000 separate. AGI = profit - half the SE tax + other income. Taxable =
+  AGI - the standard deduction for the filing status (or itemized deductions when larger) - the QBI deduction (20% of
+  profit less half the SE tax, at most 20% of taxable income before it; phased out above the threshold over the
+  phase-in range with no W-2 wages; from 2026 at least $400 when that income is $1,000+). Income tax = the year's rate
+  schedule for the filing status, less credits. The figures by year (`esttax.BRACKETS`, `STANDARD_DEDUCTION`,
+  `QBI_LIMITS`, `SS_WAGE_BASE`) are 2025 (Rev. Proc. 2024-40 as amended by Public Law 119-21) and 2026 (Rev. Proc.
+  2025-32; SSA); a later year uses the latest and the report says so: **add each new year's figures** (released each
+  October/November). To pay by each due date: a quarter of the smaller of 90% of this year's total tax and 100%
+  (110% with **est_tax_110**) of **est_tax_last_year**, less withholding, cumulative, less what's paid; nothing when
+  under $1,000 is owed after withholding. Due Apr 15, Jun 15, Sep 15 and Jan 15, moved past weekends, MLK Day and DC
+  Emancipation Day. Not included: state tax, AMT, capital gains rates, NIIT, SE health insurance and retirement.
+- Company Settings > **Estimated tax**: filing status (**est_tax_filing_status**), the household's other taxable
+  income (**est_tax_other_income**) and federal tax withheld from it (**est_tax_withholding**), itemized deductions
+  (**est_tax_deductions**, 0 = standard), credits (**est_tax_credits**), last year's total tax and the 110% box.
 - Payments: Accounts > Money Out, kind **Estimated tax** (`money.ESTIMATED_TAX`; kept out of profit and loss like
   owner draws). The memo "2026 Q1" or "Q1 2026" says which quarter; otherwise the quarter whose due date comes next,
   and January counts for last year's Q4. The Accounts tab's owner line shows the year's total.
@@ -591,7 +601,7 @@ stored (collect W-9s).
   checks (compensation = gross pay; owners never) and vendors marked "send a 1099" (paid by check, cash or transfer),
   with address, W-9, whether a tax ID is on file (never the number), amount and the threshold; who still needs a
   W-9; due January 31 (next weekday). Also in the tax pack, with the Estimated Tax PDF.
-- Schema 11 (1.9): the "Estimated tax" kind; est_tax_rate, est_tax_last_year, est_tax_110.
+- Schema 11 (1.9): the "Estimated tax" kind; the est_tax_* settings.
 
 ## 1.9: Tax pack
 - Dashboard > Reports > **Tax Pack…** (`taxpack.py`): the workbook's year as a folder `<Company> Tax Pack <year>` in the output

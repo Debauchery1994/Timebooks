@@ -53,10 +53,15 @@ class Company:
     form_1099_threshold: float = 2000.0
     # IRS standard mileage rate ($ per business mile) for the Mileage log; confirm each year with a tax professional.
     mileage_rate: float = 0.70
-    # Estimated tax helper (1.9, esttax.py): the owner's federal income tax rate on the business profit (percent; an
-    # estimate to set with the tax professional), last year's total federal tax (0 = not set) for the "safe harbor",
-    # and whether 110% of it applies (last year's adjusted gross income was over $150,000).
-    est_tax_rate: float = 12.0
+    # Estimated tax helper (1.9, esttax.py; Company Settings > Estimated tax), for the owner's household: filing
+    # status (esttax.FILING_STATUSES), other taxable income for the year (a spouse's wages, interest, ...) and the
+    # federal tax withheld from it, itemized deductions (0 = the standard deduction), credits, last year's total
+    # federal tax (0 = not set) for the "safe harbor", and whether 110% of it applies (last year's AGI over $150,000).
+    est_tax_filing_status: str = "Single"
+    est_tax_other_income: float = 0.0
+    est_tax_withholding: float = 0.0
+    est_tax_deductions: float = 0.0
+    est_tax_credits: float = 0.0
     est_tax_last_year: float = 0.0
     est_tax_110: bool = False
     # Time off: the hours a PTO / Holiday / Sick day fills in on the Time Card when that type is chosen (the day can
