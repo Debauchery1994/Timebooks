@@ -62,6 +62,8 @@ class DashboardTab(PinLockable, ttk.Frame):
         ttk.Button(g, text="Today", command=self.go_today).pack(side="left", padx=(8, 0))
         g = bar.group()
         ttk.Button(g, text="Profit & Loss…", command=self.profit_loss).pack(side="left")
+        ttk.Button(g, text="Spending…", command=self.spending).pack(side="left", padx=(4, 0))
+        ttk.Button(g, text="Sales…", command=self.sales_report).pack(side="left", padx=(4, 0))
 
         self.views = ttk.Notebook(self)
         self.views.pack(fill="both", expand=True, pady=(8, 0))
@@ -204,16 +206,28 @@ class DashboardTab(PinLockable, ttk.Frame):
 
     def profit_loss(self) -> None:
         """The profit & loss PDF for a month, quarter or the year (reports.py)."""
+        self._report("Profit & Loss", "Profit & loss", "Profit and Loss", reports.render_profit_loss)
+
+    def spending(self) -> None:
+        """Spending by category, vendor and month as a PDF (reports.py, 1.9)."""
+        self._report("Spending", "Spending", "Spending", reports.render_spending)
+
+    def sales_report(self) -> None:
+        """Sales by month, customer and how they paid as a PDF (reports.py, 1.9)."""
+        self._report("Sales", "Sales", "Sales", reports.render_sales_report)
+
+    def _report(self, title: str, what: str, file_name: str, render) -> None:
+        """Ask for a month, quarter or the year, save the report PDF to the output folder and open it."""
         book = self.book
         if book is None or self.locked:
             return
-        pick = PeriodDialog(self, book.company.year, "Profit & Loss",
-                            "Profit & loss for {year}: a month, a quarter or the whole year:").show()
+        pick = PeriodDialog(self, book.company.year, title,
+                            what + " for {year}: a month, a quarter or the whole year:").show()
         if pick is None:
             return
         kind, n = pick
-        out = self.app.output_path(f"Profit and Loss {sales.period_name(book.company.year, kind, n)}.pdf")
+        out = self.app.output_path(f"{file_name} {sales.period_name(book.company.year, kind, n)}.pdf")
         if out is None:
             return
-        open_file(reports.render_profit_loss(book, out, kind, n))
-        self.app.status(f"Profit & loss saved: {out.name}")
+        open_file(render(book, out, kind, n))
+        self.app.status(f"{what} saved: {out.name}")

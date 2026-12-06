@@ -554,3 +554,17 @@ stored (collect W-9s).
   voided left out; profit = income - expenses - payroll, cash basis. Sales tax collected is shown in the note, not
   counted; owner draws / contributions / loans / transfers aren't counted. A quarter or the year adds a by-month
   table. Saved to the output folder like the other reports.
+
+## 1.9: Spending and sales reports
+- Dashboard > **Spending…** and **Sales…**, beside Profit & Loss… and with the same period picker: PDFs for a month,
+  a quarter or the year, saved to the output folder. `reports.spent_parts` is the one rule for which expense parts
+  count (approved, not the "Sales tax" category, blank category = "Other"), shared with the P&L; tests hold the
+  spending total equal to the P&L's expenses and the sales total equal to its income.
+- **Spending** (`reports.spending`): by category (amount, expenses, share), by vendor (the Vendors list's name when
+  the expense is linked by id or its typed name matches; else the typed name with spaces tidied; "(no vendor)" when
+  blank; with the category most of it went to and the last date paid) and, for a quarter or the year, by month. A
+  split expense counts once in each of its categories and once for its vendor.
+- **Sales** (`reports.sales_report`): before tax with the sales tax collected beside it, by month (quarter or year),
+  by customer (same name in any capitals or spacing is one customer; "(no name)" when blank; last sale date) and by
+  how they paid (Card, Cash, Check, Other, then anything else typed).
+- Nothing new in the workbook.
