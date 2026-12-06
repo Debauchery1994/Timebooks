@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from .calc import ZERO
 from . import calc
-from .models import Company, RepairOrder
+from .models import Company, RepairOrder, next_id
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -28,8 +28,7 @@ PAID_BY = ("Card", "Cash", "Check", "Other")
 
 
 def next_ro_id(items: list[RepairOrder]) -> str:
-    nums = [int(r.ro_id[1:]) for r in items if r.ro_id[1:].isdigit()]
-    return f"J{max(nums, default=0) + 1:04d}"
+    return next_id("J", (r.ro_id for r in items), 4)
 
 
 def tax_on(rate: Decimal, labor: Decimal, parts: Decimal, on_parts: bool, on_labor: bool) -> Decimal:

@@ -80,6 +80,8 @@ Put it in the **lowest layer that every caller can import**:
 
 | Need | Use |
 |---|---|
+| A new ID (`S00008`, `X0012`, ...) | `models.next_id(prefix, ids, width)` (each area's `next_*_id` calls it) |
+| Anything (or None) to a Decimal | `calc.to_decimal(x)` |
 | Zero, one cent, round to cents (ROUND_HALF_UP) | `calc.ZERO`, `calc.CENT`, `calc.money(x)` |
 | Money as text (`$1,234.50`; `symbol=""` for checks) | `calc.fmt_money` (also as `ui.common.fmt_money`) |
 | Typed money / date / hours to values | `ui.common.parse_money`, `ui.common.parse_date`, `calc.parse_hours`, `calc.parse_time` |
@@ -91,7 +93,7 @@ Put it in the **lowest layer that every caller can import**:
 | A closed period (books closed) | `money.is_closed(book, d)`, `money.closed_message(book)` |
 | An OK/Cancel dialog | subclass `ui.common.ModalDialog` (`body`, `apply`, optional `buttons`) |
 | Lock a tab behind the PIN | mix in `ui.pin.PinLockable` and set `pin_key`, `pin_what`, `pin_purpose` |
-| Table look, scrolling, wrapping rows | `ui.common.style_tree`, `ScrollFrame`, `FlowFrame` |
+| Table look, scrolling, wrapping rows | `ui.common.style_tree` (also gives every table its sideways scrollbar, 1.8), `ScrollFrame`, `FlowFrame` |
 | A chart | `ui.charts.ColumnChart` (periods x money, bars side by side / stacked) or `RowChart` (one bar per row); colours from `charts.series_colors()` (theme-aware); a table of the same numbers beside it |
 | A form beside a tab's list | `ui.common.side_panel(tab, title)` (scrolls; keeps its room before the list) |
 | A page that must never cut anything off | `ui.common.scroll_page(parent)` (fills the window, scrolls when it doesn't fit) |
@@ -256,13 +258,13 @@ When you add a shared helper, add it to this list in the same change.
 
 | ID | Where | What | The fix |
 |---|---|---|---|
-| D1 | `expenses`, `advances`, `money`, `repairs`, `sales`, `vendors`, `storage` (10 functions) | Ten copies of `next_*_id` (highest number + 1, zero-padded) | One `models.next_id(prefix, existing_ids, width)`; the area functions call it |
+| D1 | — | Paid off in 1.8: ten copies of `next_*_id` | (done: `models.next_id(prefix, ids, width)`; the area functions call it) |
 | D2 | `ui/accounts_tab`, `ui/jobs_tab`, `ui/sales_tab` | The same `_changed(msg)` three times | A small tab base or mixin in `ui/common.py` |
 | D3 | `checks.py` used by `sales`, `statements`, `vendor_payments` | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
-| D4 | `checks._dec`, `calc._dec` | Two "anything to Decimal" helpers | One public `calc.to_decimal` |
+| D4 | — | Paid off in 1.8: two "anything to Decimal" helpers | (done: `calc.to_decimal`) |
 | D5 | — | Paid off in 1.7: `Decimal("0")` was written out in about 49 places | (done: `ZERO` / `CENT` in `models`) |
 | D6 | `ui/common.is_salaried`, `pay_kind`, `salary_amount_text` | Pay rules living in the window layer | Move the rule to `calc`; keep only the wording in `ui/common` |
-| D7 | `ui/common.documents_dir` | A one-line wrapper of `paths.documents_dir` | Call `paths.documents_dir` directly |
+| D7 | — | Paid off in 1.8: `ui/common.documents_dir` wrapper | (done: call `paths.documents_dir`) |
 
 ## 8. Lessons learned
 

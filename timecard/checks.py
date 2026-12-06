@@ -59,18 +59,12 @@ _MICR_FONT_NAME = "TimecardMICR"
 
 
 # --------------------------------------------------------------------------- helpers
-def _dec(x) -> Decimal:
-    if isinstance(x, Decimal):
-        return x
-    return Decimal(str(x if x is not None else 0))
-
-
 def _money(x) -> str:
-    return calc.fmt_money(_dec(x), symbol="")
+    return calc.fmt_money(calc.to_decimal(x), symbol="")
 
 
 def _hours(x) -> str:
-    return f"{_dec(x):,.2f}"
+    return f"{calc.to_decimal(x):,.2f}"
 
 
 def _date(d: date | None) -> str:
@@ -296,12 +290,12 @@ def _default_memo(rec: PayrollRecord) -> str:
         period = f"{first}–{e.strftime('%m/%d/%Y')}"
     else:
         period = _date(e or s)
-    hrs = _dec(rec.regular_hours) + _dec(rec.overtime_hours)
+    hrs = calc.to_decimal(rec.regular_hours) + calc.to_decimal(rec.overtime_hours)
     memo = f"Contract labor {period}".rstrip()
     if hrs:
         memo += f" · {_hours(hrs)} hrs"
-    if _dec(rec.leave_hours):
-        memo += f" + {_hours(_dec(rec.leave_hours))} time off"
+    if calc.to_decimal(rec.leave_hours):
+        memo += f" + {_hours(calc.to_decimal(rec.leave_hours))} time off"
     return memo
 
 
@@ -475,7 +469,7 @@ _SAMPLE_EMP = Employee("SAMPLE", "Sample", "Payee", "123 Main Street", "Anytown,
 
 def _signed_adjustment(rec: PayrollRecord) -> str:
     """Adjustment as it affects the check: deductions negative, additions positive."""
-    v = -_dec(rec.other_deductions)
+    v = -calc.to_decimal(rec.other_deductions)
     if not v:
         return "0.00"
     return ("+" if v > 0 else "-") + _money(abs(v))
@@ -554,10 +548,10 @@ def _draw_manual_slot(c: rl_canvas.Canvas, company: Company, rec: PayrollRecord,
         t = top + 0.38
         pg.fit_text(x0, t, f"No. {rec.check_number}", tw, "Helvetica-Bold", 9.5, 6)
         t += step * 0.9
-        hrs = _dec(rec.regular_hours) + _dec(rec.overtime_hours)
+        hrs = calc.to_decimal(rec.regular_hours) + calc.to_decimal(rec.overtime_hours)
         items = [("DATE", _date(rec.check_date)), ("TO", payee),
                  ("AMOUNT", f"${_money(rec.net_pay)}")]
-        off = _dec(rec.leave_hours)
+        off = calc.to_decimal(rec.leave_hours)
         if hrs or off:
             items.append(("HOURS", _hours(hrs) + (f" + {_hours(off)} off" if off else "")))
         for lab, val in items:
@@ -639,16 +633,16 @@ def _draw_simple_stub(pg: _Page, top: float, company: Company, rec: PayrollRecor
     ht = T(0.7)
     pg.rect(tx, ht, tw, 0.2, 0, stroke=SHADE, fill=SHADE)
     pg.text(tx + 0.08, ht + 0.14, "PAYMENT DETAIL", "Helvetica-Bold", 7.5)
-    reg, ot = _dec(rec.regular_hours), _dec(rec.overtime_hours)
+    reg, ot = calc.to_decimal(rec.regular_hours), calc.to_decimal(rec.overtime_hours)
     lines = []
     if ot:
         lines += [("Regular Hours", _hours(reg)), ("Overtime Hours", _hours(ot))]
     elif reg:
         lines.append(("Hours", _hours(reg)))
-    if _dec(rec.leave_hours):
-        lines.append(("Time Off Hours", _hours(_dec(rec.leave_hours))))
+    if calc.to_decimal(rec.leave_hours):
+        lines.append(("Time Off Hours", _hours(calc.to_decimal(rec.leave_hours))))
     lines += [("Amount", _money(rec.gross_pay)), ("Adjustment", _signed_adjustment(rec))]
-    if _dec(rec.advance_repaid):
+    if calc.to_decimal(rec.advance_repaid):
         lines.append(("Advance Repaid", "-" + _money(rec.advance_repaid)))
         if advance_left is not None:
             lines.append(("Advance Balance", _money(advance_left)))
@@ -676,7 +670,7 @@ def _render_voucher(live, book, out: Path, sample: bool = False) -> Path:
         pg = _Page(c)
         _draw_perforations(pg)
         left = None
-        if not sample and _dec(rec.advance_repaid) and hasattr(book, "advances"):
+        if not sample and calc.to_decimal(rec.advance_repaid) and hasattr(book, "advances"):
             left = advances.balance_after(book, rec)
         _draw_simple_stub(pg, 3.5, company, rec, payee, "Payee Copy", stub_logo, left)
         _draw_simple_stub(pg, 7.0, company, rec, payee, "Company Copy", stub_logo, left)
@@ -712,7 +706,7 @@ def _render_handwrite(live, book, out: Path, sample: bool = False) -> Path:
     total = ZERO
     for r in recs:
         emp = _SAMPLE_EMP if sample else book.employees.get(r.employee_id)
-        total += _dec(r.net_pay)
+        total += calc.to_decimal(r.net_pay)
         data.append([
             str(r.check_number), _date(r.check_date),
             Paragraph(_esc(_payee_name(r, emp)), bold),
@@ -933,24 +927,24 @@ def render_register(records: list[PayrollRecord], book: "TimecardBook", out_path
     recs = sorted(records, key=lambda r: (r.check_date, r.check_number))
 
     def any_nonzero(attr):
-        return any(_dec(getattr(r, attr)) for r in recs)
+        return any(calc.to_decimal(getattr(r, attr)) for r in recs)
 
     # (header, value function, kind, relative width)
     cols = [("Check #", lambda r: r.check_number, "text", 0.7),
             ("Date", lambda r: r.check_date, "text", 0.85),
             ("Payee", None, "name", 2.2)]
     if any_nonzero("overtime_hours"):
-        cols += [("Reg Hrs", lambda r: _dec(r.regular_hours), "hours", 0.65),
-                 ("OT Hrs", lambda r: _dec(r.overtime_hours), "hours", 0.65)]
+        cols += [("Reg Hrs", lambda r: calc.to_decimal(r.regular_hours), "hours", 0.65),
+                 ("OT Hrs", lambda r: calc.to_decimal(r.overtime_hours), "hours", 0.65)]
     else:
-        cols += [("Hours", lambda r: _dec(r.regular_hours) + _dec(r.overtime_hours), "hours", 0.7)]
-    cols += [("Amount", lambda r: _dec(r.gross_pay), "money", 0.9)]
+        cols += [("Hours", lambda r: calc.to_decimal(r.regular_hours) + calc.to_decimal(r.overtime_hours), "hours", 0.7)]
+    cols += [("Amount", lambda r: calc.to_decimal(r.gross_pay), "money", 0.9)]
     for hdr, attr in (("Federal", "federal_tax"), ("State", "state_tax"),
                       ("Soc Sec", "social_security"), ("Medicare", "medicare")):
         if any_nonzero(attr):
-            cols.append((hdr, (lambda a: lambda r: _dec(getattr(r, a)))(attr), "money", 0.75))
-    cols += [("Adjustment", lambda r: _dec(r.other_deductions) + _dec(r.advance_repaid), "money", 0.85),
-             ("Check Amount", lambda r: _dec(r.net_pay), "money", 0.95),
+            cols.append((hdr, (lambda a: lambda r: calc.to_decimal(getattr(r, a)))(attr), "money", 0.75))
+    cols += [("Adjustment", lambda r: calc.to_decimal(r.other_deductions) + calc.to_decimal(r.advance_repaid), "money", 0.85),
+             ("Check Amount", lambda r: calc.to_decimal(r.net_pay), "money", 0.95),
              ("Void", lambda r: "VOID" if r.voided else "", "text", 0.4)]
 
     data = [[c[0] for c in cols]]
@@ -1069,7 +1063,7 @@ def render_timecard(employee: Employee, entries: list[TimeEntry], start: date, e
         cur_week = ws
         e = by_date.get(d)
         if e is not None:
-            hrs = _dec(calc.day_hours(e))   # hours worked; time off is noted, not counted
+            hrs = calc.to_decimal(calc.day_hours(e))   # hours worked; time off is noted, not counted
             week_total += hrs
             note = e.notes
             if calc.is_leave(e):

@@ -25,7 +25,7 @@ from . import expenses as expenses_mod
 from .models import (
     Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, RepairOrder,
     Sale,
-    TimeEntry, Trip, Vendor, VendorPayment,
+    TimeEntry, Trip, Vendor, VendorPayment, next_id,
 )
 
 LOGO_CHUNK = 30_000  # base64 characters per cell on the hidden Branding sheet
@@ -997,8 +997,7 @@ class TimecardBook:
     # ------------------------------------------------------------ employees
 
     def next_employee_id(self) -> str:
-        nums = [int(m.group(1)) for k in self.employees if (m := re.fullmatch(r"E(\d+)", k))]
-        return f"E{max(nums, default=0) + 1:03d}"
+        return next_id("E", self.employees, 3)
 
     def upsert_employee(self, emp: Employee) -> None:
         """Add or update an employee. An existing employee's stored pay_rate is always kept."""

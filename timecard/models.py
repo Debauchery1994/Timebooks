@@ -1,6 +1,7 @@
 """Shared data models. See DESIGN.md for the workbook schema these map to."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, time
 from decimal import ROUND_HALF_UP, Decimal
@@ -9,6 +10,15 @@ from decimal import ROUND_HALF_UP, Decimal
 # them; calc re-exports them.
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
+
+
+def next_id(prefix: str, ids, width: int) -> str:
+    """The next ID after the highest of `ids` that is `prefix` + digits ("S00007" -> "S00008"), zero-padded to
+    `width` digits (more when the number outgrows it). Anything that isn't prefix + digits is ignored. Each area's
+    next_*_id calls this (CODING_STANDARDS D1)."""
+    pat = re.compile(re.escape(prefix) + r"(\d+)")
+    nums = [int(m[1]) for i in ids if isinstance(i, str) and (m := pat.fullmatch(i))]
+    return f"{prefix}{max(nums, default=0) + 1:0{width}d}"
 
 
 @dataclass

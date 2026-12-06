@@ -10,7 +10,9 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING, Callable
 
 from ..calc import ZERO
-from .. import alldata_import, calc, invoice_import, money, paths, receipt_printer, receipt_watch, sales
+from .. import (
+    alldata_import, calc, invoice_import, money, paths, receipt_inbox, receipt_printer, receipt_watch, sales,
+)
 from ..models import Sale
 from .common import (
     F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, scaled, style_tree,
@@ -124,8 +126,10 @@ class SaleDialog(ModalDialog):
         """Put the invoice's figures in the form (nothing is saved until Save). The PDF is noted in read_pdfs; the
         caller deletes it once the form is closed (never before: Save can still be refused)."""
         f = invoice_import.read_invoice(path)
+        # a receipt from the TimeBooks printer has the inbox's own file name: call it what it is
+        what = "the printed receipt" if path.name.startswith(receipt_inbox.PRINTED + " ") else path.name
         if f is None:
-            self.v_filled.set(f"No invoice found in {path.name}. Type the figures in.")
+            self.v_filled.set(f"No invoice found in {what}. Type the figures in.")
             return
         s = invoice_import.to_sale(f, self.sale.sale_id, self.book.company)
         for key, val in (("date", s.sale_date.isoformat()), ("number", s.number), ("memo", s.memo)):
@@ -137,7 +141,7 @@ class SaleDialog(ModalDialog):
         self.w["paid"].set(s.paid_by)
         self.source = s.source
         self.read_pdfs.append(path)
-        self.v_filled.set(f"Filled from {path.name}. Check it, then save." + (
+        self.v_filled.set(f"Filled from {what}. Check it, then save." + (
             "" if f.adds_up else " Its figures don't add up to the invoice total: check them."))
 
     def _values(self) -> tuple[Decimal, Decimal | None, Decimal]:
@@ -358,6 +362,12 @@ class SalesTab(PinLockable, ttk.Frame):
         ttk.Button(g, text="Check ALLDATA Export…", command=self.check_export).pack(side="left", padx=(6, 0))
         if receipt_watch.available():
             ttk.Button(g, text="Receipt Pop-up…", command=self.receipt_settings).pack(side="left", padx=(6, 0))
+        # whether the receipt pop-up is on, always in view (12/5: it was off and nothing said so)
+        self.v_receipt = tk.StringVar()
+        if receipt_watch.available():
+            state = ttk.Label(self, textvariable=self.v_receipt, style="Muted.TLabel")
+            state.pack(fill="x", pady=(6, 0))
+            state.bind("<Configure>", lambda e: state.configure(wraplength=max(e.width - 8, 200)))
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLS], show="headings", selectmode="browse")
         for c, h, w, a in self.COLS:
             self.tree.heading(c, text=h)
@@ -421,6 +431,14 @@ class SalesTab(PinLockable, ttk.Frame):
             sales.ensure_tax_category(self.book)
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
         self._discard_pdfs(dlg)
+
+    def show_receipt_state(self, popup: str, timebooks_printer: bool) -> None:
+        """The line under the buttons: popup = the printer being watched ("" = off)."""
+        text = (f"Receipt pop-up on: receipts printed to {popup} ask \"Save this sale?\"." if popup
+                else "Receipt pop-up off on this PC (Receipt Pop-up… turns it on).")
+        if timebooks_printer:
+            text += f" TimeBooks printer ready: print to \"{receipt_printer.PRINTER_NAME}\" to fill it in."
+        self.v_receipt.set(text)
 
     def receipt_settings(self, turn_on: bool = False) -> None:
         """turn_on: tick the pop-up (just after the TimeBooks printer was set up)."""

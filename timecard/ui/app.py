@@ -30,7 +30,7 @@ from .common import (
     AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS, F, GRIDCRAFT_EXE, LOG_PATH, OLD_OUTPUT_DIR_NAME, OUTPUT_DIR_NAME, P,
     SETTINGS_DIR, Settings, TEXT_SCALES, THEMES, THEME_NAMES, _appearance, _apply_brand_palette, _brand,
     app_busy, apply_appearance, apply_tk_colors,
-    documents_dir, fit_tabs, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
+    fit_tabs, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
     setup_logging, tag_role,
 )
 from .company_tab import CompanyTab
@@ -866,7 +866,7 @@ class App(tk.Tk):
     def open_dialog(self) -> None:
         if not self.confirm_discard():
             return
-        initial = Path(self.settings.last_workbook or documents_dir())
+        initial = Path(self.settings.last_workbook or paths.documents_dir())
         path = filedialog.askopenfilename(parent=self, title="Open time card workbook",
                                           initialdir=str(initial.parent if initial.suffix else initial),
                                           filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")])
@@ -1014,7 +1014,7 @@ class App(tk.Tk):
         target = self.book.path if self.book is not None and self.book.path and self.book.path.stem == stem else None
         if target is None:
             picked = filedialog.asksaveasfilename(parent=self, title="Restore the backup as", defaultextension=".xlsx",
-                                                  initialdir=str(documents_dir()), initialfile=f"{stem}.xlsx",
+                                                  initialdir=str(paths.documents_dir()), initialfile=f"{stem}.xlsx",
                                                   filetypes=[("Excel workbooks", "*.xlsx")])
             if not picked:
                 return False
@@ -1065,7 +1065,7 @@ class App(tk.Tk):
             return
         if not self.confirm_discard():
             return
-        initial_dir = self.book.path.parent if (self.book and self.book.path) else documents_dir()
+        initial_dir = self.book.path.parent if (self.book and self.book.path) else paths.documents_dir()
         path = filedialog.asksaveasfilename(
             parent=self, title="Save new workbook as", defaultextension=".xlsx", initialdir=str(initial_dir),
             initialfile=paths.workbook_filename(res['name'], res['year']),
@@ -1194,7 +1194,7 @@ class App(tk.Tk):
             return False
         self.commit_pending()
         c = self.book.company
-        initial_dir = self.book.path.parent if self.book.path else documents_dir()
+        initial_dir = self.book.path.parent if self.book.path else paths.documents_dir()
         path = filedialog.asksaveasfilename(
             parent=self, title="Save workbook as", defaultextension=".xlsx", initialdir=str(initial_dir),
             initialfile=self.book.path.name if self.book.path else
@@ -1398,6 +1398,8 @@ class App(tk.Tk):
         # 12/5: the pop-up was off on the shop PC and nothing said so; say what's on every time it (re)starts
         log.info("Receipt pop-up %s; TimeBooks printer %s", f"on: watching {printer}" if self._receipt_watch
                  else "off on this PC", f"on: {self._inbox.folder}" if self._inbox else "not set up on this PC")
+        if hasattr(self, "sales_tab"):
+            self.sales_tab.show_receipt_state(printer if self._receipt_watch else "", self._inbox is not None)
         self._schedule_receipt_poll()
 
     def _schedule_receipt_poll(self) -> None:
@@ -1424,6 +1426,7 @@ class App(tk.Tk):
                     break
                 if isinstance(item, str):   # the printer can't be watched (any more)
                     self._receipt_watch = None
+                    self.sales_tab.show_receipt_state("", self._inbox is not None)
                     self.status(f"Receipt pop-up: {item} Check Sales > Receipt Pop-up.", error=True)
                 elif self._is_forwarded(item):   # a receipt TimeBooks printed itself: it's asked about from the inbox
                     continue

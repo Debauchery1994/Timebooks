@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from .calc import ZERO
 from . import calc
-from .models import Advance, Employee, PayrollRecord
+from .models import Advance, Employee, PayrollRecord, next_id
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -22,8 +22,7 @@ CARRIED = "Carried over"   # memo of the opening advance made in a new year's wo
 
 
 def next_advance_id(advances: list[Advance]) -> str:
-    nums = [int(a.advance_id[1:]) for a in advances if a.advance_id[1:].isdigit()]
-    return f"A{max(nums, default=0) + 1:04d}"
+    return next_id("A", (a.advance_id for a in advances), 4)
 
 
 def advanced(book: "TimecardBook", employee_id: str) -> Decimal:

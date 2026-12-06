@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from ..calc import ZERO
 from ..models import TimeEntry
-from .. import calc
-from .common import MONTHS, MONTH_NAMES, documents_dir, fmt_hours, fmt_money, safe_filename, style_tree
+from .. import calc, paths
+from .common import MONTHS, MONTH_NAMES, fmt_hours, fmt_money, safe_filename, style_tree
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -249,7 +249,7 @@ class YearLogTab(PinLockable, ttk.Frame):
         if self.book is None:
             return
         start, end = self._range()
-        initial_dir = self.book.path.parent if self.book.path else documents_dir()
+        initial_dir = self.book.path.parent if self.book.path else paths.documents_dir()
         suffix = "" if self.cb_month.current() <= 0 else f" {MONTH_NAMES[start.month - 1]}"
         path = filedialog.asksaveasfilename(parent=self, title="Export time log", defaultextension=".csv",
                                             initialdir=str(initial_dir),

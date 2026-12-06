@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from .calc import ZERO
 from . import expenses
-from .models import Account, Expense, Vendor
+from .models import Account, Expense, Vendor, next_id
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -29,13 +29,11 @@ def _key(name: str) -> str:
 
 
 def next_vendor_id(vendors: dict[str, Vendor]) -> str:
-    nums = [int(m[1]) for v in vendors if (m := re.fullmatch(r"V(\d+)", v))]
-    return f"V{max(nums, default=0) + 1:04d}"
+    return next_id("V", vendors, 4)
 
 
 def next_account_id(accounts: dict[str, Account]) -> str:
-    nums = [int(m[1]) for a in accounts if (m := re.fullmatch(r"A(\d+)", a))]
-    return f"A{max(nums, default=0) + 1:02d}"
+    return next_id("A", accounts, 2)
 
 
 def find_vendor(vendors: dict[str, Vendor], name: str) -> Vendor | None:

@@ -8,9 +8,9 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..models import Company, Employee
-from .. import backup, calc, copies
+from .. import backup, calc, copies, paths
 from ..storage import TimecardBook
-from .common import ModalDialog, documents_dir, open_file, style_tree
+from .common import ModalDialog, open_file, style_tree
 
 if TYPE_CHECKING:
     from .app import App
@@ -373,7 +373,7 @@ class ExportStatementsDialog(ModalDialog):
 
     def _browse(self) -> None:
         d = filedialog.askdirectory(parent=self, title="Choose a folder for the statements",
-                                    initialdir=self.v_dir.get() or str(documents_dir()))
+                                    initialdir=self.v_dir.get() or str(paths.documents_dir()))
         if d:
             self.v_dir.set(d)
 

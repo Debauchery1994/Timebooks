@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from .calc import ZERO
 from . import calc
-from .models import AccountEntry, Reconciliation
+from .models import AccountEntry, Reconciliation, next_id
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -54,8 +54,7 @@ class Line:
 
 
 def next_entry_id(entries: list[AccountEntry]) -> str:
-    nums = [int(e.entry_id[1:]) for e in entries if e.entry_id[1:].isdigit()]
-    return f"M{max(nums, default=0) + 1:04d}"
+    return next_id("M", (e.entry_id for e in entries), 4)
 
 
 def lines(book: "TimecardBook", account_id: str) -> list[Line]:

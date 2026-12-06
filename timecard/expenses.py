@@ -16,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .calc import ZERO
-from .models import Expense, Recurring, Trip
+from .models import Expense, Recurring, Trip, next_id
 
 # IRS Schedule C expense lines, so the tax professional can use the totals directly. The owner can add more.
 DEFAULT_CATEGORIES = (
@@ -34,8 +34,7 @@ RECEIPT_TYPES = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".web
 
 def next_expense_id(expenses: list[Expense]) -> str:
     """'X0001', 'X0002', ... one more than the highest used."""
-    nums = [int(m[1]) for e in expenses if (m := re.fullmatch(r"X(\d+)", e.expense_id))]
-    return f"X{max(nums, default=0) + 1:04d}"
+    return next_id("X", (e.expense_id for e in expenses), 4)
 
 
 UNKNOWN_VENDOR = "Unknown vendor"   # folder for receipts the reader couldn't name (moved once the vendor is set)
@@ -195,8 +194,7 @@ def add_period(d: date, every: str, anchor_day: int | None = None) -> date:
 
 
 def next_recurring_id(items: list[Recurring]) -> str:
-    nums = [int(m[1]) for r in items if (m := re.fullmatch(r"R(\d+)", r.recurring_id))]
-    return f"R{max(nums, default=0) + 1:03d}"
+    return next_id("R", (r.recurring_id for r in items), 3)
 
 
 def recurring_from(e: Expense, every: str, recurring_id: str) -> Recurring:
@@ -229,8 +227,7 @@ def due_drafts(items: list[Recurring], existing: list[Expense], today: date) -> 
 # ---- mileage and accounts
 
 def next_trip_id(trips: list[Trip]) -> str:
-    nums = [int(m[1]) for t in trips if (m := re.fullmatch(r"T(\d+)", t.trip_id))]
-    return f"T{max(nums, default=0) + 1:04d}"
+    return next_id("T", (t.trip_id for t in trips), 4)
 
 
 def account_totals(trips: list[Trip], items: list[Expense], year: int) -> dict[str, tuple[Decimal, Decimal, Decimal]]:

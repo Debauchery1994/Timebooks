@@ -258,8 +258,33 @@ TREE_TAGS = {
 
 
 def style_tree(tree: ttk.Treeview) -> None:
+    """Row colours for a table, and (once) its sideways scrollbar."""
     for tag, spec in TREE_TAGS.items():
         tree.tag_configure(tag, **spec())
+    if not hasattr(tree, "_hsb"):
+        _side_scroll(tree)
+
+
+def _side_scroll(tree: ttk.Treeview) -> None:
+    """A sideways scrollbar along the bottom of a table, shown only while its columns are wider than the table (large
+    text on a small screen, 1.8). It sits on the table itself, so no tab's layout changes; Shift + wheel scrolls
+    sideways too."""
+    sb = ttk.Scrollbar(tree, orient="horizontal", command=tree.xview)
+    tree._hsb = sb
+
+    def moved(lo: str, hi: str) -> None:
+        sb.set(lo, hi)
+        if float(lo) <= 0 and float(hi) >= 1:
+            sb.place_forget()
+        else:
+            sb.place(relx=0, rely=1, relwidth=1, anchor="sw")
+
+    def wheel(e: tk.Event) -> str:
+        tree.xview_scroll(-3 if e.delta > 0 else 3, "units")
+        return "break"
+
+    tree.configure(xscrollcommand=moved)
+    tree.bind("<Shift-MouseWheel>", wheel)
 
 
 def paint_cell(w: tk.Widget) -> None:
@@ -499,10 +524,6 @@ def parse_money(text: str) -> Decimal:
 
 def safe_filename(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "-", name).strip() or "output"
-
-
-def documents_dir() -> Path:
-    return paths.documents_dir()
 
 
 def period_index_for(periods: list[tuple[date, date]], d: date) -> int:

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from .calc import ZERO
 from . import calc
 from . import expenses as expenses_mod
-from .models import Expense, Sale
+from .models import Expense, Sale, next_id
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -33,8 +33,7 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augus
 
 
 def next_sale_id(items: list[Sale]) -> str:
-    nums = [int(s.sale_id[1:]) for s in items if s.sale_id[1:].isdigit()]
-    return f"S{max(nums, default=0) + 1:05d}"
+    return next_id("S", (s.sale_id for s in items), 5)
 
 
 def default_sale_date(year: int, today: date | None = None) -> date:

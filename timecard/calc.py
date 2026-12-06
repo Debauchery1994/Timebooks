@@ -29,8 +29,11 @@ def fmt_money(x, symbol: str = "$") -> str:
     return f"{symbol}{money(x):,.2f}"
 
 
-def _dec(x: float | int | Decimal) -> Decimal:
-    return x if isinstance(x, Decimal) else Decimal(str(x))
+def to_decimal(x: float | int | Decimal | str | None) -> Decimal:
+    """Any number (or None, as 0) as a Decimal, through its text so 0.1 stays 0.1."""
+    if isinstance(x, Decimal):
+        return x
+    return Decimal(str(x if x is not None else 0))
 
 
 def _hours2(x: Decimal) -> Decimal:
@@ -157,7 +160,7 @@ def unpaid_salary_days(entries: list[TimeEntry], start: date, end: date) -> tupl
 def leave_default_hours(company: Company, kind: str) -> Decimal:
     """Company Settings hours for a PTO / Holiday / Sick day (0 for Worked or Closed), 2 dp, 0-24."""
     value = getattr(company, f"{kind.lower()}_hours", 0) if kind in LEAVE_TYPES else 0
-    return _hours2(min(max(_dec(value or 0), ZERO), Decimal(24)))
+    return _hours2(min(max(to_decimal(value or 0), ZERO), Decimal(24)))
 
 
 def leave_is_paid(company: Company, kind: str) -> bool:
@@ -299,7 +302,7 @@ def summarize_hours(entries: list[TimeEntry], company: Company,
 
     With company.overtime_enabled off (the contractor default) every hour is regular.
     """
-    threshold = _dec(company.overtime_threshold_weekly) if company.overtime_enabled else Decimal("Infinity")
+    threshold = to_decimal(company.overtime_threshold_weekly) if company.overtime_enabled else Decimal("Infinity")
     weeks: dict[date, Decimal] = defaultdict(lambda: ZERO)
     summary = HoursSummary()
     for e in entries:
@@ -323,7 +326,7 @@ PERIODS_PER_YEAR = {"weekly": 52, "biweekly": 26, "semimonthly": 24, "monthly": 
 
 def salary_per_period(annual: Decimal, company: Company) -> Decimal:
     """Equal share of an annual salary for one pay period (Salary pay_rate is the annual amount)."""
-    return money(_dec(annual) / PERIODS_PER_YEAR.get(company.pay_period.strip().lower(), 52))
+    return money(to_decimal(annual) / PERIODS_PER_YEAR.get(company.pay_period.strip().lower(), 52))
 
 
 def is_flat_rate(employee: Employee) -> bool:
@@ -359,11 +362,11 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
     plus `pto_hours` x their negotiated PTO rate; clock hours, overtime, holiday and sick days don't pay them.
     `unpaid_days` = (unpaid working days, working days) from unpaid_salary_days: a salaried check loses that share
     (one unpaid day in a weekly period pays 4/5; a biweekly period with 5 unpaid days pays half)."""
-    rate = _dec(employee.pay_rate)
+    rate = to_decimal(employee.pay_rate)
     flat = is_flat_rate(employee)
     if flat:
-        regular_pay, overtime_pay = money(_dec(book_hours) * rate), money(0)
-        leave_pay = money(_dec(pto_hours) * _dec(employee.pto_rate))
+        regular_pay, overtime_pay = money(to_decimal(book_hours) * rate), money(0)
+        leave_pay = money(to_decimal(pto_hours) * to_decimal(employee.pto_rate))
     elif employee.pay_type.strip().lower() == "salary":
         salary = salary_check_amount(employee, company)
         off, workdays = unpaid_days
@@ -372,12 +375,12 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
         regular_pay, overtime_pay, leave_pay = salary, money(0), money(0)
     else:
         regular_pay = money(hours.regular * rate)
-        overtime_pay = money(hours.overtime * rate * _dec(company.overtime_multiplier))
+        overtime_pay = money(hours.overtime * rate * to_decimal(company.overtime_multiplier))
         leave_pay = money(hours.paid_leave * rate)
     gross = regular_pay + overtime_pay + leave_pay
 
     def pct(p: float) -> Decimal:
-        return money(gross * _dec(p) / 100)
+        return money(gross * to_decimal(p) / 100)
 
     federal = pct(company.federal_withholding_pct)
     state = pct(company.state_withholding_pct)
@@ -393,7 +396,7 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
         period_end=period_end,
         employee_id=employee.employee_id,
         employee_name=employee.full_name,
-        regular_hours=_hours2(_dec(book_hours) if flat else hours.regular),
+        regular_hours=_hours2(to_decimal(book_hours) if flat else hours.regular),
         overtime_hours=_hours2(ZERO if flat else hours.overtime),
         regular_pay=regular_pay,
         overtime_pay=overtime_pay,
@@ -405,7 +408,7 @@ def compute_payroll(employee: Employee, hours: HoursSummary, company: Company, *
         other_deductions=other,
         net_pay=net,
         memo=memo,
-        leave_hours=_hours2(_dec(pto_hours) if flat else hours.paid_leave),
+        leave_hours=_hours2(to_decimal(pto_hours) if flat else hours.paid_leave),
         leave_pay=leave_pay,
         advance_repaid=advance,
     )
