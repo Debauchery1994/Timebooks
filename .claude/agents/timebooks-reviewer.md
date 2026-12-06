@@ -1,6 +1,6 @@
 ---
 name: timebooks-reviewer
-description: Pre-release code reviewer for the TimeBooks app (formerly TimeCard Pro). Use before publishing a release (or on request) to review the commits since the last release for bugs that could print wrong check amounts, lose or corrupt workbook data, expose pay rates or bank numbers, or get past the PIN. Read-only; reports verified findings.
+description: Pre-release code reviewer for the TimeBooks app (formerly TimeCard Pro). Use before publishing a release (or on request) to review the commits since the last release for bugs that could print wrong check amounts, lose or corrupt workbook data, expose pay rates or bank numbers, or get past the PIN. Read-only; reports verified findings. Part of the release gate: it reports to the release manager (the timebooks-release skill), which does not push until every finding is fixed or the owner has said to leave it.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 effort: medium
@@ -73,3 +73,9 @@ suggested fix in a sentence. Then list areas you checked and found sound, so the
 Skip style nits that `CODING_STANDARDS.md` doesn't name (the `standards` findings above are not nits). If nothing
 survives verification, say so plainly. Keep the report short: findings first, then a
 few lines on what was covered.
+
+## Who you report to
+You are step 1 of the release gate in `.claude/skills/timebooks-release/SKILL.md`. Your report goes to the release
+manager, not straight to a push: rank findings so it can tell what must be fixed before the release (anything in
+"Rules that must never break", wrong money, lost data, PIN) from what can wait. Say the exact commit range you
+reviewed, so the release manager can tell whether later commits still need a look.
