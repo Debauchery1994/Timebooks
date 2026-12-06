@@ -264,6 +264,8 @@ class ReceiptPopupDialog(ModalDialog):
                 return
             self.v_state.set(self.state_text(state))
             self.b_setup.config(text="Set Up Again…" if state == "ok" else "Set Up…")
+            if ok:   # a TimeBooks printer is only any use with the pop-up on
+                self.v_on.set(True)
         except tk.TclError:
             pass
 

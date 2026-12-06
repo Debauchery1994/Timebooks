@@ -53,8 +53,13 @@ def setup_state(port: str | None, incoming: Path) -> str:
         else "moved"
 
 
+_PS_QUOTES = "'‘’‚‛"   # PowerShell ends a '...' string at a curly quote too
+
+
 def _ps(text: str | Path) -> str:
-    return "'" + str(text).replace("'", "''") + "'"
+    """Text as a PowerShell '...' string: every kind of single quote doubled, so a folder named O’Neil can't end
+    the string early (and nothing in a path can run as the administrator)."""
+    return "'" + "".join(c * 2 if c in _PS_QUOTES else c for c in str(text)) + "'"
 
 
 def setup_script(incoming: Path, result: Path) -> str:

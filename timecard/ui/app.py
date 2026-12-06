@@ -1520,7 +1520,7 @@ class App(tk.Tk):
             except queue.Empty:
                 break
             self._inbox_busy.discard(path)
-            self._forward_until = _time.monotonic() + 10
+            self._forward_until = _time.monotonic() + 5
             if err:
                 self._inbox_failed.add(path)
                 self.status(f"A receipt didn't print: {err} TimeBooks tries again when it next opens.", error=True)
@@ -1675,7 +1675,16 @@ class App(tk.Tk):
             f"\"{receipt_printer.PRINTER_NAME}\". TimeBooks prints each one on your receipt printer and asks "
             "\"Save this sale?\" with the figures filled in. If TimeBooks is closed, the receipt prints when it "
             "next opens.\n\nNext, check the receipt printer TimeBooks prints them on.", parent=self)
-        self.sales_tab.receipt_settings(turn_on=True)
+        # the pop-up goes on here, not only in the Receipt Pop-up dialog: that can be cancelled, or not open at all
+        # with Sales locked, and with the pop-up off every receipt from the TimeBooks printer would go unasked
+        self.settings.data["receipt_popup"] = True
+        self.settings.save()
+        self.start_receipt_watch()
+        if self.sales_tab.locked:
+            messagebox.showinfo("TimeBooks printer", "The Sales tab is locked. Unlock it and check the receipt "
+                                "printer under Sales > Receipt Pop-up.", parent=self)
+        else:
+            self.sales_tab.receipt_settings(turn_on=True)
 
     def exit(self) -> None:
         if not self.confirm_discard():

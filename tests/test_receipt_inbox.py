@@ -97,6 +97,24 @@ class PrinterSetupTests(unittest.TestCase):
         self.assertIn("Remove-Printer", script)        # an old one (other drive letter) goes first
         self.assertIn(r"-like '*\incoming.pdf'", script)   # only our own old port is removed
 
+    def test_every_kind_of_single_quote_is_doubled(self):
+        # 1.8.1 review: PowerShell also ends a '...' string at a curly quote
+        self.assertEqual(rp._ps("O\u2019Neil's \u2018x\u2019 \u201a\u201b"),
+                         "'O\u2019\u2019Neil''s \u2018\u2018x\u2019\u2019 \u201a\u201a\u201b\u201b'")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
+    def test_powershell_parses_the_script_for_a_curly_quote_folder(self):
+        import base64
+        import subprocess
+        incoming = Path("C:/Users/O\u2019Neil's PC/AppData/Roaming/TimeBooks/Invoices") / ri.INCOMING
+        script = rp.setup_script(incoming, incoming.with_name("setup-result.txt"))
+        b64 = base64.b64encode(script.encode("utf-16-le")).decode()
+        check = ("$s = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + b64 + "')); $e = $null; "
+                 "[void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); $e.Count")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "0", out.stdout + out.stderr)   # parsed only, never run
+
     def test_pages_are_printed_actual_size_or_shrunk_to_fit(self):
         # letter at 600 dpi: 5100 x 6600 dots; printable area a little smaller
         w, h = rp.fit(612, 792, 600, 600, 4800, 6360)

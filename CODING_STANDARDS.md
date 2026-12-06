@@ -191,6 +191,8 @@ When you add a shared helper, add it to this list in the same change.
   version and must be bundled by PyInstaller.
 - **MUST** — every Windows API call has `argtypes` and `restype` set, and its return value is checked. A failed
   call means "unknown", never "empty" (an empty print queue is not the same as an unreadable one) *(1.7)*.
+- **MUST** — text put into a PowerShell script (paths, names) goes through `receipt_printer._ps`: PowerShell ends a
+  '...' string at curly quotes too *(1.8)*.
 - **MUST** — a Windows-only feature checks `sys.platform == "win32"` (or the module's `available()`), and the
   rest of the app works without it.
 
@@ -266,7 +268,7 @@ When you add a shared helper, add it to this list in the same change.
 |---|---|---|---|
 | D1 | — | Paid off in 1.8: ten copies of `next_*_id` | (done: `models.next_id(prefix, ids, width)`; the area functions call it) |
 | D2 | `ui/accounts_tab`, `ui/jobs_tab`, `ui/sales_tab` | The same `_changed(msg)` three times | A small tab base or mixin in `ui/common.py` |
-| D3 | `checks.py` used by `sales`, `statements`, `vendor_payments` | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
+| D3 | `checks.py` used by `sales`, `statements`, `vendor_payments`, `reports` (1.8) | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
 | D4 | — | Paid off in 1.8: two "anything to Decimal" helpers | (done: `calc.to_decimal`) |
 | D5 | — | Paid off in 1.7: `Decimal("0")` was written out in about 49 places | (done: `ZERO` / `CENT` in `models`) |
 | D6 | `ui/common.is_salaried`, `pay_kind`, `salary_amount_text` | Pay rules living in the window layer | Move the rule to `calc`; keep only the wording in `ui/common` |
@@ -291,3 +293,5 @@ When you add a shared helper, add it to this list in the same change.
 | 1.7 | The invoice PDF was deleted as soon as it filled the form, before Save could still be refused or skipped | 4.1 delete / move files only after the dialog has closed and its result is saved |
 | 1.7 | A Sick day with clock times left on it would have paid them as sick hours | time off counts only the hours typed in (`calc.leave_hours`) |
 | 1.7 | With Sales locked, the pop-up's "receipt #N is already recorded" question told whether a number was in the locked tab | 4.2 an add-only path's messages mustn't confirm or echo locked data |
+| 1.8 | The TimeBooks printer's setup script quoted paths for PowerShell with only the plain `'`; a curly ’ (O’Neil) ended the string early, and that script runs as administrator | 4.5 text put into a PowerShell script goes through `receipt_printer._ps`, which doubles every kind of single quote; a test has PowerShell parse the script |
+| 1.8 | After setting up the TimeBooks printer the pop-up could stay off (Sales locked, or the dialog cancelled), so its receipts printed but were never asked about | a setup that needs a setting on turns it on itself, not through a dialog on a lockable tab |
