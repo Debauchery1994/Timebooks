@@ -26,6 +26,9 @@ folder by timecard.paths the first time it's needed. Uninstall TimeCard Pro itse
                             started by the app's Check for Updates: waits for the app to close, updates that copy
                             (installed or portable, keeping shortcut choices, PIN and settings) and restarts it
   Uninstall.exe --uninstall remove (Uninstall.exe is a copy of Setup.exe placed in the install dir)
+  Uninstall.exe --finish-uninstall --wait-pid N
+                            started by --uninstall from a copy in %TEMP%: removes the install folder once the
+                            uninstaller there has closed
 """
 from __future__ import annotations
 
@@ -53,7 +56,8 @@ REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TimeBooks"
 INSTALL_DIR = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "TimeBooks"
 START_MENU = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{APP_NAME}.lnk"
 DESKTOP = Path(os.environ["USERPROFILE"]) / "Desktop" / f"{APP_NAME}.lnk"
-NO_WINDOW = 0x08000000
+FINISH_UNINSTALL = "--finish-uninstall"
+UNINSTALL_HELPER_PREFIX = "TimeBooks-uninstall-"
 DRIVE_REMOVABLE = 2
 
 
@@ -61,17 +65,75 @@ def resource(name: str) -> Path:
     return Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / name
 
 
-def _ps(script: str) -> None:
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                   check=True, creationflags=NO_WINDOW)
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort), ("Data3", ctypes.c_ushort),
+                ("Data4", ctypes.c_ubyte * 8)]
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        a, b, c, d, e = text.split("-")
+        self.Data1, self.Data2, self.Data3 = int(a, 16), int(b, 16), int(c, 16)
+        self.Data4[:] = bytes.fromhex(d + e)
+
+
+CLSID_SHELL_LINK = "00021401-0000-0000-C000-000000000046"
+IID_ISHELL_LINK_W = "000214F9-0000-0000-C000-000000000046"
+IID_IPERSIST_FILE = "0000010B-0000-0000-C000-000000000046"
+# Positions in the COM vtables (IUnknown's QueryInterface/AddRef/Release are 0-2).
+_QUERY_INTERFACE, _RELEASE = 0, 2
+_SET_DESCRIPTION, _SET_WORKING_DIRECTORY, _SET_ICON_LOCATION, _SET_PATH = 7, 9, 17, 20   # IShellLinkW
+_SAVE = 6                                                                                 # IPersistFile
+RPC_E_CHANGED_MODE = 0x80010106 - (1 << 32)
+
+
+def _com_call(obj: ctypes.c_void_p, index: int, argtypes: tuple, *args) -> None:
+    """Call method `index` of COM object `obj`; a failed HRESULT raises OSError."""
+    vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    method = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtable[index])
+    hr = method(obj, *args)
+    if hr < 0:
+        raise OSError(f"shortcut: COM call {index} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
+
+
+def _com_release(obj: ctypes.c_void_p) -> None:
+    vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[_RELEASE])(obj)
 
 
 def make_shortcut(link: Path, target: Path) -> None:
+    """Write a .lnk at `link` that starts `target`, through Windows' own ShellLink object (no PowerShell: an
+    installer that starts a hidden PowerShell is what virus scanners look for)."""
     link.parent.mkdir(parents=True, exist_ok=True)
-    q = lambda p: str(p).replace("'", "''")
-    _ps(f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(link)}');"
-        f"$s.TargetPath='{q(target)}';$s.WorkingDirectory='{q(target.parent)}';"
-        f"$s.IconLocation='{q(target)},0';$s.Description='{APP_NAME}';$s.Save()")
+    ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx.argtypes, ole32.CoInitializeEx.restype = (ctypes.c_void_p, ctypes.c_ulong), ctypes.c_long
+    ole32.CoUninitialize.argtypes, ole32.CoUninitialize.restype = (), None
+    ole32.CoCreateInstance.argtypes = (ctypes.POINTER(_GUID), ctypes.c_void_p, ctypes.c_ulong,
+                                       ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    coinit_apartmentthreaded, clsctx_inproc_server = 0x2, 0x1
+    init_hr = ole32.CoInitializeEx(None, coinit_apartmentthreaded)
+    if init_hr < 0 and init_hr != RPC_E_CHANGED_MODE:   # CHANGED_MODE: COM is already on in this thread: fine
+        raise OSError(f"shortcut: CoInitializeEx failed (HRESULT 0x{init_hr & 0xFFFFFFFF:08X})")
+    shell_link, persist = ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        hr = ole32.CoCreateInstance(ctypes.byref(_GUID(CLSID_SHELL_LINK)), None, clsctx_inproc_server,
+                                    ctypes.byref(_GUID(IID_ISHELL_LINK_W)), ctypes.byref(shell_link))
+        if hr < 0 or not shell_link:
+            raise OSError(f"shortcut: CoCreateInstance failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
+        wstr = (ctypes.c_wchar_p,)
+        _com_call(shell_link, _SET_PATH, wstr, str(target))
+        _com_call(shell_link, _SET_WORKING_DIRECTORY, wstr, str(target.parent))
+        _com_call(shell_link, _SET_ICON_LOCATION, (ctypes.c_wchar_p, ctypes.c_int), str(target), 0)
+        _com_call(shell_link, _SET_DESCRIPTION, wstr, APP_NAME)
+        _com_call(shell_link, _QUERY_INTERFACE, (ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)),
+                  ctypes.byref(_GUID(IID_IPERSIST_FILE)), ctypes.byref(persist))
+        _com_call(persist, _SAVE, (ctypes.c_wchar_p, ctypes.c_int), str(link), 1)
+    finally:
+        for obj in (persist, shell_link):
+            if obj:
+                _com_release(obj)
+        if init_hr != RPC_E_CHANGED_MODE:   # S_OK and S_FALSE both need a matching CoUninitialize
+            ole32.CoUninitialize()
 
 
 def dir_size_kb(path: Path) -> int:
@@ -117,11 +179,45 @@ def uninstall() -> None:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, REG_KEY)
     except FileNotFoundError:
         pass
-    # Uninstall.exe is running from INSTALL_DIR, so remove the folder after this process exits.
-    if INSTALL_DIR.exists():
-        bat = Path(tempfile.gettempdir()) / "timebooks_cleanup.cmd"
-        bat.write_text(f'@echo off\r\nping 127.0.0.1 -n 3 >nul\r\nrmdir /s /q "{INSTALL_DIR}"\r\ndel "%~f0"\r\n')
-        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=NO_WINDOW | 0x00000008)  # DETACHED_PROCESS
+    if not INSTALL_DIR.exists():
+        return
+    if not _running_from(INSTALL_DIR):
+        shutil.rmtree(INSTALL_DIR, ignore_errors=True)
+        return
+    # Windows won't delete the EXE that's running, so a copy in %TEMP% removes the folder once this one has closed
+    # (what most uninstallers do). Copies left by earlier uninstalls are cleared first.
+    temp = Path(tempfile.gettempdir())
+    for old in temp.glob(f"{UNINSTALL_HELPER_PREFIX}*"):
+        shutil.rmtree(old, ignore_errors=True)
+    helper = Path(tempfile.mkdtemp(prefix=UNINSTALL_HELPER_PREFIX)) / "Uninstall.exe"
+    shutil.copy2(sys.executable, helper)
+    # PYINSTALLER_RESET_ENVIRONMENT: the copy runs as its own program, not as a child of this one, whose unpacked
+    # files are deleted when it closes.
+    subprocess.Popen([str(helper), FINISH_UNINSTALL, "--wait-pid", str(os.getpid())], cwd=str(helper.parent),
+                     env={**app_env(), "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+
+
+def _running_from(folder: Path) -> bool:
+    """True when this is a built Setup/Uninstall.exe running from inside `folder`."""
+    return bool(getattr(sys, "frozen", False)) and Path(sys.executable).resolve().parent == folder.resolve()
+
+
+def finish_uninstall(wait_pid: int | None, retries: int = 10, delay_s: float = 1.0) -> bool:
+    """Run from the %TEMP% copy uninstall() starts: once the uninstaller in the install folder has closed, remove
+    that folder. Only ever INSTALL_DIR, never a folder named on the command line. True when it's gone."""
+    if wait_pid:
+        wait_for_exit(wait_pid, timeout_s=60)
+    for attempt in range(retries):
+        try:
+            shutil.rmtree(INSTALL_DIR)
+            return True
+        except FileNotFoundError:
+            if not INSTALL_DIR.exists():
+                return True
+        except OSError:   # a file still locked for a moment (antivirus scanning it, Explorer showing the icon)
+            if attempt < retries - 1:
+                time.sleep(delay_s)
+    return not INSTALL_DIR.exists()
 
 
 def _settings_file(settings_dir: Path) -> Path:
@@ -650,7 +746,10 @@ def gui(mode: str) -> None:
 def main() -> None:
     args = set(sys.argv[1:])
     mode = "uninstall" if "--uninstall" in args else "install"
-    if "--update" in args:
+    if FINISH_UNINSTALL in args:
+        pid = _arg("--wait-pid")
+        finish_uninstall(int(pid) if pid and pid.isdigit() else None)
+    elif "--update" in args:
         pid = _arg("--wait-pid")
         update_gui(Path(_arg("--update") or INSTALL_DIR / APP_EXE), int(pid) if pid and pid.isdigit() else None)
     elif "--silent" in args:

@@ -4,11 +4,11 @@ Current build (`packaging/build.py`): the app is `--onedir` (good), and **Setup.
 app zipped inside it. The onefile installer is the most likely thing Defender flags.
 
 ## Free build changes, in order of value
-1. **Version info resource.** Unsigned EXEs with no company, product or version info look like throwaway malware.
+1. **Version info resource.** *(done: `build.py` `version_file()`)* Unsigned EXEs with no company, product or version info look like throwaway malware.
    - Add a `version_info.txt` (PyInstaller `--version-file`) for both EXEs: CompanyName, FileDescription,
      ProductName "TimeBooks", ProductVersion from `timecard.__version__`, LegalCopyright, OriginalFilename.
    - Generate it in `build.py` from `__version__` so it never goes stale.
-2. **No UPX.** Pass `--noupx` (PyInstaller uses UPX automatically if it finds it on PATH). Packed binaries get flagged.
+2. **No UPX.** *(done)* Pass `--noupx` (PyInstaller uses UPX automatically if it finds it on PATH). Packed binaries get flagged.
 3. **Rebuild the PyInstaller bootloader from source.** The stock prebuilt bootloader is shared with lots of
    malware, so its bytes are on detection lists. A locally compiled one has different bytes.
    - Needs Visual Studio Build Tools (C++ workload).

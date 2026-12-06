@@ -1,7 +1,10 @@
 # Getting Windows to stop flagging TimeBooks
 
-Prepared 2026-12-06 to work through at home on the Windows PC. Nothing in the app or build has been changed yet;
-these files are the plan.
+Prepared 2026-12-06 to work through at home on the Windows PC.
+
+**Done in code (2026-12-06, not yet tried on Windows):** shortcuts without PowerShell, uninstall without the
+self-deleting batch file, a version-info resource on both EXEs, and `--noupx`. See 03 and 04. The rest is still
+to do.
 
 ## What Windows does today, and why
 

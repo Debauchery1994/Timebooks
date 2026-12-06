@@ -1,0 +1,171 @@
+"""Tests for the installer's shortcuts and uninstall: no PowerShell for shortcuts, no self-deleting batch file."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging"))
+import installer  # noqa: E402
+
+
+class UninstallTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.install_dir = self.root / "Programs" / "TimeBooks"
+        (self.install_dir / "_internal").mkdir(parents=True)
+        (self.install_dir / "TimeBooks.exe").write_text("app")
+        (self.install_dir / "Uninstall.exe").write_text("uninstaller")
+        (self.install_dir / "_internal" / "lib.dll").write_text("lib")
+        self.temp = self.root / "Temp"
+        self.temp.mkdir()
+        self.start_menu = self.root / "Start" / "TimeBooks.lnk"
+        self.desktop = self.root / "Desktop" / "TimeBooks.lnk"
+        for link in (self.start_menu, self.desktop):
+            link.parent.mkdir()
+            link.write_text("lnk")
+        for p in (mock.patch.object(installer, "INSTALL_DIR", self.install_dir),
+                  mock.patch.object(installer, "START_MENU", self.start_menu),
+                  mock.patch.object(installer, "DESKTOP", self.desktop),
+                  mock.patch.object(installer.winreg, "DeleteKey"),
+                  mock.patch.object(tempfile, "tempdir", str(self.temp))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_removes_folder_shortcuts_and_entry_when_run_from_elsewhere(self) -> None:
+        with mock.patch.object(installer.subprocess, "Popen") as popen:
+            installer.uninstall()
+        self.assertFalse(self.install_dir.exists())
+        self.assertFalse(self.start_menu.exists())
+        self.assertFalse(self.desktop.exists())
+        installer.winreg.DeleteKey.assert_called_once_with(installer.winreg.HKEY_CURRENT_USER, installer.REG_KEY)
+        popen.assert_not_called()
+
+    def test_running_from_install_folder_hands_off_to_a_temp_copy(self) -> None:
+        old_helper = self.temp / f"{installer.UNINSTALL_HELPER_PREFIX}old"
+        old_helper.mkdir()
+        (old_helper / "Uninstall.exe").write_text("left from last time")
+        with mock.patch.object(installer, "_running_from", return_value=True), \
+                mock.patch.object(installer.sys, "executable", str(self.install_dir / "Uninstall.exe")), \
+                mock.patch.object(installer.subprocess, "Popen") as popen:
+            installer.uninstall()
+        self.assertTrue(self.install_dir.exists(), "the running uninstaller's folder is left for the temp copy")
+        self.assertFalse(old_helper.exists())
+        args, kwargs = popen.call_args
+        helper = Path(args[0][0])
+        self.assertEqual(helper.parent.parent, self.temp)
+        self.assertTrue(helper.parent.name.startswith(installer.UNINSTALL_HELPER_PREFIX))
+        self.assertEqual(helper.read_text(), "uninstaller")
+        self.assertEqual(args[0][1:], [installer.FINISH_UNINSTALL, "--wait-pid", str(os.getpid())])
+        self.assertEqual(kwargs["cwd"], str(helper.parent))
+        self.assertEqual(kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        self.assertFalse(list(self.temp.glob("*.cmd")), "no batch file")
+
+    def test_finish_removes_install_folder(self) -> None:
+        with mock.patch.object(installer, "wait_for_exit", return_value=True) as wait:
+            self.assertTrue(installer.finish_uninstall(1234))
+        wait.assert_called_once_with(1234, timeout_s=60)
+        self.assertFalse(self.install_dir.exists())
+
+    def test_finish_with_folder_already_gone(self) -> None:
+        with mock.patch.object(installer, "INSTALL_DIR", self.root / "nothing here"):
+            self.assertTrue(installer.finish_uninstall(None))
+
+    def test_finish_retries_while_a_file_is_locked(self) -> None:
+        real_rmtree = installer.shutil.rmtree
+        calls = []
+
+        def flaky(path, *a, **k):
+            calls.append(path)
+            if len(calls) < 3:
+                raise PermissionError("in use")
+            real_rmtree(path, *a, **k)
+
+        with mock.patch.object(installer.shutil, "rmtree", side_effect=flaky):
+            self.assertTrue(installer.finish_uninstall(None, delay_s=0))
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(self.install_dir.exists())
+
+    def test_finish_gives_up_and_says_so(self) -> None:
+        with mock.patch.object(installer.shutil, "rmtree", side_effect=PermissionError("in use")):
+            self.assertFalse(installer.finish_uninstall(None, retries=2, delay_s=0))
+
+    def test_finish_only_ever_removes_the_install_folder(self) -> None:
+        other = self.root / "Documents"
+        other.mkdir()
+        with mock.patch.object(installer.sys, "argv",
+                               ["Uninstall.exe", installer.FINISH_UNINSTALL, str(other), "--wait-pid", "x"]), \
+                mock.patch.object(installer, "wait_for_exit") as wait:
+            installer.main()
+        wait.assert_not_called()
+        self.assertTrue(other.exists())
+        self.assertFalse(self.install_dir.exists())
+
+    def test_main_passes_wait_pid(self) -> None:
+        with mock.patch.object(installer.sys, "argv", ["Uninstall.exe", installer.FINISH_UNINSTALL, "--wait-pid", "42"]), \
+                mock.patch.object(installer, "finish_uninstall") as finish:
+            installer.main()
+        finish.assert_called_once_with(42)
+
+
+class NoPowerShellTests(unittest.TestCase):
+    def test_installer_never_starts_powershell(self) -> None:
+        source = Path(installer.__file__).read_text(encoding="utf-8").lower()
+        for program in ('"powershell"', '"cmd"', "powershell.exe", "cmd.exe", ".cmd'", '.cmd"', ".bat"):
+            self.assertNotIn(program, source)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows shortcuts")
+class ShortcutTests(unittest.TestCase):
+    def test_shortcut_points_at_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "O’Neil's App" / "TimeBooks.exe"   # curly and plain quotes in the path
+            target.parent.mkdir()
+            target.write_bytes(b"MZ")
+            link = Path(tmp) / "Start Menu" / "TimeBooks.lnk"
+            installer.make_shortcut(link, target)
+            self.assertTrue(link.exists())
+            self.assertEqual(link.read_bytes()[:4], b"L\x00\x00\x00")
+            # Read it back through Windows itself (only the test uses PowerShell).
+            env = {**os.environ, "TB_LINK": str(link)}
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                 "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TB_LINK);"
+                 "$s.TargetPath; $s.WorkingDirectory; $s.Description"],
+                capture_output=True, encoding="utf-8", env=env, check=True).stdout.splitlines()
+            self.assertEqual([Path(out[0]), Path(out[1]), out[2]], [target, target.parent, installer.APP_NAME])
+
+    def test_shortcut_overwrites_an_old_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "TimeBooks.lnk"
+            link.write_text("old")
+            installer.make_shortcut(link, Path(tmp) / "TimeBooks.exe")
+            self.assertEqual(link.read_bytes()[:4], b"L\x00\x00\x00")
+
+    def test_works_on_a_thread_that_already_has_com(self) -> None:
+        import threading
+        errors = []
+
+        def work() -> None:
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    installer.make_shortcut(Path(tmp) / "a.lnk", Path(tmp) / "a.exe")
+                    installer.make_shortcut(Path(tmp) / "b.lnk", Path(tmp) / "b.exe")
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        t = threading.Thread(target=work)
+        t.start()
+        t.join()
+        self.assertEqual(errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

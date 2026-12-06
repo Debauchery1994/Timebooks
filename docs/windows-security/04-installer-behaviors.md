@@ -13,9 +13,13 @@ they add up.
 | `removable_drives()` / portable install | Lists removable drives and writes an EXE to them | "Copies EXE to USB" is a worm signal | Only on the user's explicit choice (it already is); signing covers it. |
 
 ## Order
-1. Replace PowerShell shortcuts (biggest win, small change).
-2. Replace the cleanup batch file.
-3. Add `Publisher` to the registry entry once the certificate name is known.
+1. ~~Replace PowerShell shortcuts~~ **done**: `make_shortcut()` calls Windows' ShellLink object through `ctypes`.
+   This also fixes a path with a curly ’ breaking the old PowerShell string.
+2. ~~Replace the cleanup batch file~~ **done**: when run from the install folder, `uninstall()` copies itself to
+   `%TEMP%\TimeBooks-uninstall-*\` and starts it with `--finish-uninstall --wait-pid N`. That copy waits, then
+   removes **only** `INSTALL_DIR`. The copy is left in %TEMP% (as NSIS uninstallers do) and cleared by the next
+   uninstall or Windows' temp cleanup.
+3. Set `PUBLISHER` (currently "TimeBooks") to the signing certificate's name once it's known.
 
 ## Tests to keep passing
 - Install, upgrade (shortcut choices kept), portable install, update-in-place, uninstall (folder gone, Settings >

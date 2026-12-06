@@ -17,9 +17,16 @@
 - [ ] Install the Windows SDK signing tools (`signtool.exe`).
 
 ## C. Free build fixes (one session with Claude Code on the PC)
-- [ ] Ask Claude to: add a version-info resource and `--noupx` to `build.py` (03, items 1–2).
-- [ ] Ask Claude to: replace PowerShell shortcut creation (04).
-- [ ] Ask Claude to: replace the self-deleting cleanup batch file (04).
+Already coded on this branch: version info, `--noupx`, shortcuts without PowerShell, uninstall without a batch file.
+Check them on Windows:
+- [ ] `.venv\Scripts\python tests\run.py --all`: everything passes, including the Windows-only tests in
+      `tests\test_installer_uninstall.py` that make real shortcuts.
+- [ ] Build, then right-click `dist\TimeBooks-Setup.exe` > Properties > Details: shows TimeBooks, 1.8.1.
+- [ ] Install with both shortcuts: Start Menu and Desktop shortcuts start the app and have the right icon.
+- [ ] Update over it (shortcut choices kept).
+- [ ] Uninstall from Settings > Apps: the folder `%LOCALAPPDATA%\Programs\TimeBooks` is gone after a few seconds;
+      shortcuts and the Apps entry are gone; workbooks untouched.
+- [ ] Uninstall with TimeBooks still open: what happens? (The folder may stay because the files are in use.)
 - [ ] Install VS Build Tools and rebuild the PyInstaller bootloader (03, item 3).
 - [ ] Rebuild and repeat part A. Compare the results.
 
