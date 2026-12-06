@@ -8,6 +8,7 @@
       Estimated Tax <year>.pdf      the quarterly estimate and the estimated tax payments recorded (esttax.py)
       Profit and Loss <year>.pdf, Spending <year>.pdf, Sales <year>.pdf   (reports.py)
       <Company> Annual Statements <year>.pdf / .xlsx                      (statements.py; left out when asked)
+      Equipment & Assets <year>.pdf owned, bought and sold this year (assets.py; when there are any)
 
 Rules (same as reports.py, so every total matches the Profit & Loss):
 
@@ -17,6 +18,9 @@ Rules (same as reports.py, so every total matches the Profit & Loss):
     "Other expenses" and is listed by name (Part V), for the tax professional to place
   * pay on payroll checks (gross, voided left out) is shown on line 11 "Contract labor" beside the Contract labor
     category: TimeBooks pays contractors and doesn't do W-2 payroll. Owners get no payroll checks (draws aren't costs)
+  * an expense that paid for equipment or an asset (assets.purchase_expense_ids) isn't on a line: it's shown
+    under line 28 as "Equipment and assets bought", because the tax professional decides how it's deducted
+    (Section 179, bonus depreciation or over several years). Lines + that amount = the P&L's expenses + pay
   * mileage is listed (miles and the logged rate), not added in: the preparer chooses mileage or actual car costs
   * nothing here is tax advice; tax ID numbers are never written to the pack
 """
@@ -30,7 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .calc import ZERO
-from . import calc, esttax, money, reports, vendors as vendors_mod
+from . import assets, calc, esttax, money, reports, vendors as vendors_mod
 
 if TYPE_CHECKING:
     from .storage import TimecardBook
@@ -46,6 +50,7 @@ LINES: tuple[tuple[str, str], ...] = (
 )
 OTHER_LINE = "27a"
 CONTRACT_LABOR_LINE = "11"
+ASSET_LINE = "Asset"   # the Excel Expenses sheet: paid for equipment or an asset (not a Schedule C line)
 CATEGORY_LINES = {
     "Advertising": "8", "Car & truck": "9", "Commissions & fees": "10", "Contract labor": "11", "Insurance": "15",
     "Legal & professional": "17", "Office expense": "18", "Rent (equipment)": "20a", "Rent (property)": "20b",
@@ -136,6 +141,8 @@ class TaxPack:
     lines: list[ScheduleLine] = field(default_factory=list)   # lines with an amount, in form order
     payroll: Decimal = ZERO
     expenses: Decimal = ZERO               # = the P&L's expenses (payroll not included)
+    assets_bought: Decimal = ZERO          # expenses that paid for equipment or assets: not on a line (assets.py)
+    asset_expenses: int = 0
     miles: Decimal = ZERO
     mileage_amount: Decimal = ZERO         # miles x each trip's logged rate
     trips: int = 0
@@ -147,6 +154,11 @@ class TaxPack:
     def profit(self) -> Decimal:
         return self.income - self.expenses - self.payroll
 
+    @property
+    def on_lines(self) -> Decimal:
+        """Line 28: the expenses on the lines (pay included), the asset purchases left out."""
+        return self.expenses + self.payroll - self.assets_bought
+
 
 def build(book: "TimecardBook", contractors: bool = True) -> TaxPack:
     """The year's pack figures (book.company.year); without `contractors`, what each one was paid is left out."""
@@ -156,7 +168,11 @@ def build(book: "TimecardBook", contractors: bool = True) -> TaxPack:
     r = TaxPack(year, book.company.company_name, pl.income, pl.sales_tax, pl.sales_count, payroll=pl.payroll,
                 expenses=pl.expenses, form_1099_threshold=Decimal(str(book.company.form_1099_threshold)))
     by_line: dict[str, dict[str, Decimal]] = {}
-    for _e, cat, amount in reports.spent_parts(book, start, end):
+    bought = assets.purchase_expense_ids(book)
+    for e, cat, amount in reports.spent_parts(book, start, end):
+        if e.expense_id in bought:   # depreciated or deducted as the tax professional decides, not a line
+            r.assets_bought += amount
+            continue
         cats = by_line.setdefault(line_for(cat), {})
         cats[cat] = cats.get(cat, ZERO) + amount
     if r.payroll:
@@ -170,6 +186,8 @@ def build(book: "TimecardBook", contractors: bool = True) -> TaxPack:
             r.miles += t.miles
             r.mileage_amount += t.amount
             r.trips += 1
+    r.asset_expenses = len({e.expense_id for e, _c, _a in reports.spent_parts(book, start, end)
+                            if e.expense_id in bought})
     r.recipients_1099 = recipients_1099(book, contractors)
     r.to_finish = _to_finish(book, r, start, end)
     return r
@@ -216,24 +234,29 @@ def _safe(s: str) -> str:
 
 # --------------------------------------------------------------------------- output (layer 4)
 
-def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool = True) -> list[Path]:
+def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool = True,
+           include_assets: bool = True) -> list[Path]:
     """Write the pack into '<out_dir>\\<Company> Tax Pack <year>' (made if needed; files there are replaced) and
     return the files written, the summary first. Without `include_statements` (the Employees tab is locked), what
-    each person was paid is left out: no annual statements, and no contractors on the 1099 list."""
+    each person was paid is left out: no annual statements, and no contractors on the 1099 list. Without
+    `include_assets` (the Assets tab is locked), no assets list; purchases still come off the Schedule C lines."""
     from . import statements
 
     folder = Path(out_dir) / folder_name(book)
     folder.mkdir(parents=True, exist_ok=True)
     year = book.company.year
     pack = build(book, contractors=include_statements)
-    files = [render_summary(book, pack, folder / f"Tax Pack Summary {year}.pdf", include_statements),
-             export_xlsx(book, pack, folder / f"Tax Pack {year}.xlsx"),
+    with_assets = include_assets and bool(book.assets)
+    files = [render_summary(book, pack, folder / f"Tax Pack Summary {year}.pdf", include_statements, with_assets),
+             export_xlsx(book, pack, folder / f"Tax Pack {year}.xlsx", with_assets),
              reports.render_profit_loss(book, folder / f"Profit and Loss {year}.pdf", "Year", 1),
              reports.render_spending(book, folder / f"Spending {year}.pdf", "Year", 1),
              render_1099_sheet(book, folder / f"1099 Reference Sheet {year}.pdf", include_statements),
              esttax.render(book, folder / f"Estimated Tax {year}.pdf")]
     if pack.sales_count:
         files.append(reports.render_sales_report(book, folder / f"Sales {year}.pdf", "Year", 1))
+    if with_assets:
+        files.append(assets.render(book, folder / f"Equipment & Assets {year}.pdf"))
     if include_statements:
         try:
             files += list(statements.export_annual_statements(book, folder))
@@ -242,7 +265,8 @@ def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool =
     return files
 
 
-def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, with_statements: bool = True) -> Path:
+def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, with_statements: bool = True,
+                   with_assets: bool = True) -> Path:
     """The pack's first page: the year on Schedule C lines, pay, mileage, vendor 1099 totals, what to finish."""
     from html import escape
 
@@ -266,7 +290,11 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
         rows.append([ln.line, body(ln.label), m(ln.amount)])
         if len(ln.parts) > 1 or ln.line == OTHER_LINE:   # which categories make up the line
             rows += [["", body(f"      {name}: {m(amount)}", grey=True), ""] for name, amount in ln.parts]
-    rows.append(["28", body("Total expenses (with pay on payroll checks)"), m(pack.expenses + pack.payroll)])
+    rows.append(["28", body("Total expenses (with pay on payroll checks)"), m(pack.on_lines)])
+    if pack.assets_bought:
+        n = pack.asset_expenses
+        rows.append(["", body(f"Equipment and assets bought ({n} expense{'s' * (n != 1)}): not on a line; "
+                              "see Equipment and assets below"), m(pack.assets_bought)])
     rows.append(["", "Profit" if pack.profit >= 0 else "Loss", m(abs(pack.profit))])
     t = reports.pdf_table(book, rows, [0.5, 4.6, 1.4], text_cols=2)
     story += [t, Spacer(1, 0.2 * inch)]
@@ -280,6 +308,16 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
         story.append(body("No trips in the Mileage log."))
     story.append(Spacer(1, 0.2 * inch))
 
+    if with_assets and book.assets:
+        s = assets.year_summary(book)
+        story.append(Paragraph("Equipment and assets", head))
+        story.append(body(
+            f"{len(s.bought)} bought or put in service in {pack.year} ({m(s.bought_cost)}), {len(s.gone)} sold or "
+            f"gone ({m(s.sold_for)} received), {len(s.owned)} owned on {calc_date(s.as_of)}. Your tax professional "
+            "decides how to deduct what was bought (all this year with Section 179 or bonus depreciation, line 13, or "
+            "over several years) and works out any gain or loss on what was sold. Details in Equipment & Assets."))
+        story.append(Spacer(1, 0.2 * inch))
+
     story.append(Paragraph(f"Who may need a 1099-NEC (due {calc_date(form_1099_due(pack.year))})", head))
     story += [recipients_table(book, pack.recipients_1099, pack.form_1099_threshold), Spacer(1, 0.2 * inch)]
 
@@ -288,6 +326,8 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
              "Profit and Loss, with a month-by-month table", "Spending by category, vendor and month"]
     if pack.sales_count:
         files.append("Sales by month, customer and how they paid")
+    if with_assets and book.assets:
+        files.append("Equipment & Assets: what's owned, bought and sold, with cost and depreciation taken")
     files.append("Estimated Tax: the quarterly estimate and the estimated tax payments recorded")
     if with_statements:
         files.append("Annual Statements (PDF and Excel): what each person was paid; no pay rates or tax ID numbers")
@@ -303,8 +343,8 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
                                date(pack.year, 12, 31), story)
 
 
-def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Path:
-    """The pack as an Excel workbook: Summary, Expenses, Sales by month, Vendor 1099, Mileage."""
+def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path, with_assets: bool = False) -> Path:
+    """The pack as an Excel workbook: Summary, Expenses, Sales by month, Vendor 1099, Mileage (and Assets)."""
     import openpyxl
     from openpyxl.styles import Font
     from openpyxl.utils import get_column_letter
@@ -337,7 +377,9 @@ def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Pa
     for ln in pack.lines:
         for name, amount in ln.parts:
             ws.append([ln.line, ln.label, name, float(amount)])
-    ws.append(["28", "Total expenses (with pay on payroll checks)", "", float(pack.expenses + pack.payroll)])
+    ws.append(["28", "Total expenses (with pay on payroll checks)", "", float(pack.on_lines)])
+    if pack.assets_bought:
+        ws.append(["", "Equipment and assets bought (not on a line)", "", float(pack.assets_bought)])
     ws.append(["", "Profit" if pack.profit >= 0 else "Loss", "", float(pack.profit)])
     ws.append(["", "Sales tax collected (not income)", "", float(pack.sales_tax)])
     ws.append(["", "Business miles (Mileage log; not added in)", "", float(pack.miles)])
@@ -353,9 +395,11 @@ def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Pa
     sheet(we, ["Date", "ExpenseID", "Vendor", "Category", "ScheduleCLine", "Amount", "PaidBy", "CheckNumber", "Memo",
                "ReceiptFile"], [12, 10, 28, 24, 13, 12, 13, 12, 36, 40])
     start, end = date(pack.year, 1, 1), date(pack.year, 12, 31)
+    bought = assets.purchase_expense_ids(book)
     for e, cat, amount in sorted(reports.spent_parts(book, start, end),
                                  key=lambda p: (p[0].expense_date, p[0].expense_id)):
-        we.append([e.expense_date, e.expense_id, reports.vendor_name(book, e), cat, line_for(cat), float(amount),
+        line = ASSET_LINE if e.expense_id in bought else line_for(cat)
+        we.append([e.expense_date, e.expense_id, reports.vendor_name(book, e), cat, line, float(amount),
                    e.payment_method, e.check_number or "", e.memo, e.receipt_file])
     formats(we, money_cols=(6,), date_cols=(1,))
 
@@ -384,6 +428,19 @@ def export_xlsx(book: "TimecardBook", pack: TaxPack, out_path: str | Path) -> Pa
             wm.append([t.trip_date, names.get(t.person_id, ""), t.purpose, t.from_place, t.to_place, float(t.miles),
                        float(t.rate), float(t.amount)])
     formats(wm, money_cols=(7, 8), date_cols=(1,))
+
+    if with_assets:
+        wa = wb.create_sheet("Assets")
+        sheet(wa, ["AssetID", "Name", "Kind", "Serial", "Bought", "InService", "Cost", "BusinessPct",
+                   "DepreciationTaken", "ValueNow", "ExpenseID", "Gone", "GoneHow", "SoldFor"],
+              [9, 30, 20, 18, 12, 12, 13, 11, 16, 13, 10, 12, 14, 13])
+        for a in sorted(book.assets, key=lambda a: (assets.in_service(a) or date.min, a.asset_id)):
+            if a.gone is not None and a.gone < start:
+                continue
+            wa.append([a.asset_id, a.name, a.kind, a.serial, a.bought, assets.in_service(a), float(a.cost),
+                       float(a.business_pct), float(a.depreciation), float(a.value), a.expense_id, a.gone,
+                       a.gone_how, float(a.sold_for)])
+        formats(wa, money_cols=(7, 9, 10, 14), date_cols=(5, 6, 12))
 
     wb.properties.title = f"{pack.company} Tax Pack {pack.year}"
     wb.save(out)

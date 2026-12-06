@@ -262,6 +262,10 @@ class DashboardTab(PinLockable, ttk.Frame):
         if folder is None:
             return
         with_statements = not self.app.employees_tab.locked
+        with_assets = not self.app.assets_tab.locked
+        assets_note = ("" if with_assets or not book.assets else
+                       "\n\nThe equipment and assets list is left out while the Assets tab is locked; unlock it "
+                       "first to include it.")
         if not messagebox.askokcancel(
                 "Tax Pack",
                 f"Make the {book.company.year} tax pack for your tax professional?\n\n"
@@ -270,10 +274,10 @@ class DashboardTab(PinLockable, ttk.Frame):
                 + (", and the annual statements." if with_statements else
                    ".\n\nThe annual statements and contractors' 1099 amounts are left out while the Employees tab "
                    "is locked; unlock it first to include them.")
-                + "\n\nMaking it again replaces the files in that folder.", parent=self):
+                + assets_note + "\n\nMaking it again replaces the files in that folder.", parent=self):
             return
         try:
-            files = taxpack.export(book, folder, include_statements=with_statements)
+            files = taxpack.export(book, folder, include_statements=with_statements, include_assets=with_assets)
         except PermissionError:
             messagebox.showerror("Tax Pack", "A file in the tax pack folder is open in another program. Close it "
                                  "and try again.", parent=self)

@@ -21,11 +21,12 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from .calc import ZERO
 from . import __version__, branding, calc, copies, history
+from . import assets as assets_mod
 from . import expenses as expenses_mod
 from .models import (
     Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, RepairOrder,
     Sale,
-    TimeEntry, Trip, Vendor, VendorPayment, next_id,
+    TimeEntry, Trip, Vendor, VendorPayment, next_id, Asset,
 )
 
 LOGO_CHUNK = 30_000  # base64 characters per cell on the hidden Branding sheet
@@ -76,6 +77,9 @@ RECONCILE_HEADERS = ["AccountID", "StatementDate", "StatementBalance", "Finished
 CLEARED_HEADERS = ["Key", "StatementDate"]
 HISTORY_HEADERS = ["When", "Who", "Action", "Record", "Details"]
 ADVANCE_HEADERS = ["AdvanceID", "EmployeeID", "Employee", "Date", "Amount", "Memo", "CarriedOver"]
+ASSET_HEADERS = ["AssetID", "Name", "Kind", "Bought", "InService", "Cost", "Vendor", "Serial", "Location",
+                 "BusinessPct", "Depreciation", "Value", "ValueDate", "ExpenseID", "ReceiptFile", "Gone", "GoneHow",
+                 "SoldFor", "Notes"]
 RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMethod", "Memo", "Every", "NextDate",
                      "Active", "Day"]
 
@@ -98,7 +102,8 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #       a whole unpaid week's salary); lock_dashboard and card_fee_percent settings
 #  11 = 1.9: AccountEntries kind "Estimated tax"; est_tax_* settings (filing status, other income, withholding,
 #       deductions, credits, last year's tax, 110%)
-SCHEMA_VERSION = 11
+#  12 = 1.9: Assets sheet; use_assets / lock_assets settings
+SCHEMA_VERSION = 12
 META_KEYS = ("schema_version", "app_version")
 
 # Hours WORKED (column I): 0 for PTO/Holiday/Sick/Closed (L); the typed salary hours (K) when set; else the three
@@ -267,6 +272,7 @@ class TimecardBook:
         self.advances: list[Advance] = []
         self.repair_orders: list[RepairOrder] = []
         self.sales: list[Sale] = []
+        self.assets: list[Asset] = []
         self.account_entries: list[AccountEntry] = []
         self.reconciliations: list[Reconciliation] = []
         self.cleared: dict[str, date] = {}   # register line key -> statement date it was reconciled with
@@ -410,6 +416,16 @@ class TimecardBook:
                             calc.money(_to_decimal(r.get("amount"))), calc.money(_to_decimal(r.get("taxable"))),
                             calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
                             _text(r.get("memo")), _text(r.get("source"))))
+            if (ws := sheet("assets")) is not None:
+                for r in _rows(ws):
+                    a = cls._read_asset(r)
+                    if a:
+                        book.assets.append(a)
+            seen: set[str] = set()
+            for a in book.assets:   # blank or repeated ids (rows pasted in GridCraft) get fresh ones
+                if not a.asset_id or a.asset_id in seen:
+                    a.asset_id = assets_mod.next_asset_id(book.assets)
+                seen.add(a.asset_id)
             if (ws := sheet("repairorderlines")) is not None:
                 ros = {ro.ro_id: ro for ro in book.repair_orders}
                 for r in _rows(ws):
@@ -582,6 +598,23 @@ class TimecardBook:
                       default_category=_text(r.get("defaultcategory")), is_1099=_to_bool(r.get("is1099")),
                       w9_on_file=_to_bool(r.get("w9onfile")), notes=_text(r.get("notes")),
                       active=_to_bool(r.get("active"), True))
+
+    @staticmethod
+    def _read_asset(r: dict[str, Any]) -> Asset | None:
+        name = _text(r.get("name"))
+        if not name:
+            return None
+        pct = _to_decimal(r.get("businesspct")) if _text(r.get("businesspct")) else Decimal("100")
+        return Asset(asset_id=_text(r.get("assetid")), name=name, kind=_text(r.get("kind")) or "Other",
+                     bought=_to_date(r.get("bought")), in_service=_to_date(r.get("inservice")),
+                     cost=calc.money(_to_decimal(r.get("cost"))), vendor=_text(r.get("vendor")),
+                     serial=_text(r.get("serial")), location=_text(r.get("location")),
+                     business_pct=min(max(pct, ZERO), Decimal("100")),
+                     depreciation=calc.money(_to_decimal(r.get("depreciation"))),
+                     value=calc.money(_to_decimal(r.get("value"))), value_date=_to_date(r.get("valuedate")),
+                     expense_id=_text(r.get("expenseid")), receipt_file=_text(r.get("receiptfile")),
+                     gone=_to_date(r.get("gone")), gone_how=_text(r.get("gonehow")),
+                     sold_for=calc.money(_to_decimal(r.get("soldfor"))), notes=_text(r.get("notes")))
 
     @staticmethod
     def _read_account(r: dict[str, Any]) -> Account | None:
@@ -785,6 +818,7 @@ class TimecardBook:
         self._write_history(wb.create_sheet("History"))
         self._write_repair_orders(wb.create_sheet("RepairOrders"))   # and the RepairOrderLines sheet after it
         self._write_sales(wb.create_sheet("Sales"))
+        self._write_assets(wb.create_sheet("Assets"))
         if self.logo_png or self.check_background:
             self._write_branding(wb.create_sheet("Branding"))
         return wb
@@ -893,6 +927,15 @@ class TimecardBook:
                 emp = self.employees.get(eid)
                 lines.append([ro.ro_id, eid, emp.display_name if emp else "", float(hrs)])
                 _fmt_row(lines, lines.max_row, {4: FMT_HOURS})
+
+    def _write_assets(self, ws: Worksheet) -> None:
+        _write_header(ws, ASSET_HEADERS, [9, 30, 20, 12, 12, 12, 22, 20, 16, 9, 12, 12, 12, 10, 40, 12, 14, 12, 30])
+        for a in sorted(self.assets, key=lambda a: a.asset_id):
+            ws.append([a.asset_id, a.name, a.kind, a.bought, a.in_service, float(a.cost), a.vendor, a.serial,
+                       a.location, float(a.business_pct), float(a.depreciation), float(a.value), a.value_date,
+                       a.expense_id, a.receipt_file, a.gone, a.gone_how, float(a.sold_for), a.notes])
+            _fmt_row(ws, ws.max_row, {4: FMT_DATE, 5: FMT_DATE, 6: FMT_MONEY, 11: FMT_MONEY, 12: FMT_MONEY,
+                                      13: FMT_DATE, 16: FMT_DATE, 18: FMT_MONEY})
 
     def _write_sales(self, ws: Worksheet) -> None:
         _write_header(ws, SALE_HEADERS, [10, 12, 12, 26, 12, 12, 11, 12, 9, 30, 30])

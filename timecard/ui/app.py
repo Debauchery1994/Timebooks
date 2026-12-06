@@ -22,8 +22,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ..calc import ZERO
 from ..models import Company
 from .. import (
-    APP_NAME, __version__, advances, backup, branding, calc, copies, money, paths, phone_upload, receipt_inbox,
-    receipt_printer, receipt_watch, security, timeclock, updates,
+    APP_NAME, __version__, advances, assets, backup, branding, calc, copies, money, paths, phone_upload,
+    receipt_inbox, receipt_printer, receipt_watch, security, timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
@@ -38,6 +38,7 @@ from .expenses_tab import ExpensesTab
 from .vendors_tab import VendorsTab
 from .accounts_tab import AccountsTab
 from .jobs_tab import JobsTab
+from .assets_tab import AssetsTab
 from .sales_tab import SalesTab
 from .dashboard_tab import DashboardTab
 from .year_end_dialog import YearEndDialog
@@ -96,6 +97,7 @@ class App(tk.Tk):
         self.accounts_tab = AccountsTab(self.nb, self)
         self.jobs_tab = JobsTab(self.nb, self)
         self.sales_tab = SalesTab(self.nb, self)
+        self.assets_tab = AssetsTab(self.nb, self)
         self.company_tab = CompanyTab(self.nb, self)
         # The tab registry: (tab, label, the Company feature switch that shows it, or None for always shown).
         self.tab_specs = ((self.dashboard_tab, "Dashboard", None), (self.timecard_tab, "Time Card", "use_timecards"), (self.employees_tab, "Employees", None),
@@ -103,7 +105,8 @@ class App(tk.Tk):
                                                                             "use_payroll"),
                           (self.expenses_tab, "Expenses", "use_expenses"), (self.vendors_tab, "Vendors", "use_vendors"),
                           (self.accounts_tab, "Accounts", "use_expenses"), (self.jobs_tab, "Repair Orders", "use_jobs"),
-                          (self.sales_tab, "Sales", "use_sales"), (self.company_tab, "Company Settings", None))
+                          (self.sales_tab, "Sales", "use_sales"), (self.assets_tab, "Assets", "use_assets"),
+                          (self.company_tab, "Company Settings", None))
         for tab, text, _feature in self.tab_specs:
             self.nb.add(tab, text=f"  {text}  ")
         self.nb.select(self.timecard_tab)   # staff start on the Time Card; the Dashboard (first) is the owner's
@@ -614,6 +617,7 @@ class App(tk.Tk):
         self.accounts_tab.refresh()
         self.jobs_tab.refresh()
         self.sales_tab.refresh()
+        self.assets_tab.refresh()
         self.dashboard_tab.refresh()
         self.company_tab.refresh()
 
@@ -766,7 +770,8 @@ class App(tk.Tk):
     @property
     def lockable_tabs(self) -> tuple:
         return (self.dashboard_tab, self.timecard_tab, self.employees_tab, self.yearlog_tab, self.payroll_tab,
-                self.expenses_tab, self.vendors_tab, self.accounts_tab, self.jobs_tab, self.sales_tab, self.company_tab)
+                self.expenses_tab, self.vendors_tab, self.accounts_tab, self.jobs_tab, self.sales_tab, self.assets_tab,
+                self.company_tab)
 
     @property
     def pin_tabs(self) -> list:
@@ -1115,6 +1120,7 @@ class App(tk.Tk):
             book.vendors = {vid: dataclasses.replace(v) for vid, v in carry_from.vendors.items()}
             book.company.checks_account_id = carry_from.company.checks_account_id
             money.carry_over(carry_from, book)      # accounts at last year's closing balance, uncleared items
+            assets.carry_over(carry_from, book)     # equipment still owned
         return book
 
     def save(self) -> bool:

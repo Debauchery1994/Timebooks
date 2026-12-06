@@ -40,19 +40,19 @@ def next_expense_id(expenses: list[Expense]) -> str:
 UNKNOWN_VENDOR = "Unknown vendor"   # folder for receipts the reader couldn't name (moved once the vendor is set)
 
 
-def _safe(text: str) -> str:
+def safe_name(text: str) -> str:
     """Text Windows accepts in a file or folder name."""
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", text).strip(" .")[:40]
 
 
 def receipt_name(e: Expense, suffix: str) -> str:
     """'2026-10-24 Home Depot 84.17.jpg' with characters Windows can't use in file names removed."""
-    return f"{e.expense_date:%Y-%m-%d} {_safe(e.vendor) or 'Receipt'} {e.amount:.2f}{suffix.lower()}"
+    return f"{e.expense_date:%Y-%m-%d} {safe_name(e.vendor) or 'Receipt'} {e.amount:.2f}{suffix.lower()}"
 
 
 def receipt_folder(e: Expense, workbook: str | Path) -> Path:
     """Receipts\\<year>\\<vendor> next to the workbook."""
-    return Path(workbook).parent / RECEIPTS_FOLDER / str(e.expense_date.year) / (_safe(e.vendor) or UNKNOWN_VENDOR)
+    return Path(workbook).parent / RECEIPTS_FOLDER / str(e.expense_date.year) / (safe_name(e.vendor) or UNKNOWN_VENDOR)
 
 
 def _free_name(folder: Path, name: str) -> Path:
@@ -67,15 +67,19 @@ def _free_name(folder: Path, name: str) -> Path:
 def file_receipt(source: str | Path, e: Expense, workbook: str | Path) -> str:
     """Copy `source` into Receipts\\<year>\\<vendor> next to `workbook` and return the path to store on the expense
     (relative to the workbook's folder). Never overwrites another receipt."""
+    return copy_receipt(source, receipt_folder(e, workbook), lambda suffix: receipt_name(e, suffix), workbook)
+
+
+def copy_receipt(source: str | Path, folder: Path, name, workbook: str | Path) -> str:
+    """Copy a picture or PDF into `folder` (under the workbook's folder) as name(suffix), never over another file,
+    and return its path relative to the workbook's folder. Used for expense and asset receipts."""
     src = Path(source)
     if src.suffix.lower() not in RECEIPT_TYPES:
         raise ValueError(f"{src.name} isn't a picture or PDF. Attach a photo, a scan or a PDF of the receipt.")
-    base = Path(workbook).parent
-    folder = receipt_folder(e, workbook)
     folder.mkdir(parents=True, exist_ok=True)
-    target = _free_name(folder, receipt_name(e, src.suffix))
+    target = _free_name(folder, name(src.suffix))
     shutil.copy2(src, target)
-    return str(target.relative_to(base))
+    return str(target.relative_to(Path(workbook).parent))
 
 
 def refile_receipt(e: Expense, workbook: str | Path) -> str:

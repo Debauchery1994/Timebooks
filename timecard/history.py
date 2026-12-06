@@ -56,6 +56,10 @@ def snapshot(book: "TimecardBook") -> dict[str, dict[str, str]]:
     for a in book.accounts.values():
         snap[f"Account {a.account_id}"] = {"name": a.name, "balance on Jan 1": _m(a.opening_balance),
                                            "in use": "yes" if a.active else "no"}
+    for a in book.assets:
+        snap[f"Asset {a.asset_id}"] = {"name": a.name, "bought": f"{a.bought or ''}", "cost": _m(a.cost),
+                                       "depreciation taken": _m(a.depreciation), "value": _m(a.value),
+                                       "gone": f"{a.gone or ''}", "sold for": _m(a.sold_for)}
     for r in book.reconciliations:
         snap[f"Reconcile {r.account_id} {r.statement_date}"] = {"statement balance": _m(r.statement_balance)}
     for ro in book.repair_orders:

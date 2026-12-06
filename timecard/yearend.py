@@ -3,7 +3,7 @@
   1. Reconcile every account through December 31
   2. Close the books through December 31
   3. Export the annual statements and 1099 totals for the tax professional
-  4. Make next year's workbook (carries accounts, uncleared checks, vendors and cash advances)
+  4. Make next year's workbook (carries accounts, uncleared checks, vendors, cash advances and equipment)
   5. Back up
 
 Statuses come from the workbook and from what the app remembers (last backup, statements exported); nothing here
@@ -64,7 +64,7 @@ def steps(book: "TimecardBook", last_backup_iso: str = "", statements_exported: 
     exists = nxt is not None and nxt.is_file()
     out.append(Step("next_year", f"Make the {year + 1} workbook", exists,
                     f"{nxt.name} is ready." if exists else "File > New Year Workbook, with \"carry over\" ticked: "
-                    "accounts, uncleared checks, vendors and cash advances come along."))
+                    "accounts, uncleared checks, vendors, cash advances and equipment come along."))
 
     try:
         last = datetime.fromisoformat(last_backup_iso) if last_backup_iso else None

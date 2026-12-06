@@ -620,3 +620,32 @@ stored (collect W-9s).
   line 11 (Contract labor) beside the Contract labor category: TimeBooks pays contractors, no W-2 payroll. Totals equal
   the Profit & Loss (a test holds them). Mileage is listed (miles and the amount at the logged rates), not added in.
   Line numbers are from the 2025 form. No tax ID numbers are written. Nothing new in the workbook.
+
+## 1.9: Equipment and assets
+- **Assets tab** (`assets.py`, `ui/assets_tab.py`), shown with Company Settings > Features > Equipment & assets
+  (`use_assets`, off by default) and lockable (`lock_assets`). For anything the business owns and uses for more than
+  a year. Each asset: what it is, kind (`assets.KINDS`), bought, first used (blank = the day bought), cost (price,
+  sales tax, delivery and setup), bought from, serial # / VIN, where it's kept, business use %, a receipt
+  (`Receipts\Assets\<id> <name>.<ext>` next to the workbook, or the paying expense's receipt), depreciation taken so
+  far on tax returns (from the tax professional), value now and its date (an estimate or appraisal; not used for
+  taxes), notes, and once it's gone: the date, how (`assets.GONE_HOW`) and what it sold for (or the trade-in credit).
+  Filter Owned / Sold or gone / All, and find by name, serial, kind, vendor, place or notes.
+- **Add from an Expense…** fills a new asset in from the expense that paid for it (date, vendor, amount, receipt,
+  memo as the name; `assets.from_expense`). It lists the expenses, so it needs the Expenses tab unlocked; it can't be
+  done in a closed month (it changes the tax pack). One expense can pay for several assets (asked first).
+- TimeBooks doesn't pick a depreciation method or work out a gain: Section 179, bonus depreciation or depreciation
+  over several years, and the gain or loss on a sale, are the tax professional's. The list gives them the records.
+- **Print List…**: `Equipment & Assets <year>.pdf`: owned at Dec 31 (today, while the year is going), bought or put
+  in service this year (with the paying expense), and sold or gone this year.
+- **Tax pack**: an expense that paid for an asset bought this year (`assets.purchase_expense_ids`) isn't on a
+  Schedule C line: line 28 leaves it out and the summary shows it below as "Equipment and assets bought", so the
+  lines + that amount = the P&L's expenses + pay, and the profit still equals the P&L's (a test holds them). The
+  Excel Expenses sheet marks those rows `Asset`; an Assets sheet and the assets PDF are added while the Assets tab is
+  unlocked. The P&L, Spending report and Dashboard still count the money spent (cash basis).
+- **New year's workbook**: every asset not gone before Jan 1 carries over as it was (`assets.carry_over`); one gone
+  during a year stays in that year's workbook. The expense link stays and points into the year it was bought.
+- Change history records assets (name, bought, cost, depreciation taken, value, gone, sold for).
+- Schema 12 (1.9): the `Assets` sheet:
+  `AssetID | Name | Kind | Bought | InService | Cost | Vendor | Serial | Location | BusinessPct | Depreciation |
+  Value | ValueDate | ExpenseID | ReceiptFile | Gone | GoneHow | SoldFor | Notes`. A row with no name is skipped; a
+  blank or repeated AssetID gets a new one; a blank BusinessPct is 100 and any other is kept between 0 and 100.

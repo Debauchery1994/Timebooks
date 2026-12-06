@@ -131,6 +131,9 @@ class Company:
     use_sales: bool = False
     lock_sales: bool = False
     lock_dashboard: bool = True   # revenue and profit (1.7): locked unless the owner unticks it
+    # Equipment and assets (1.9): what the business owns, for depreciation and appraisals (Assets tab).
+    use_assets: bool = False
+    lock_assets: bool = False
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
     workbook_id: str = ""
@@ -436,6 +439,32 @@ class Recurring:
     next_date: date | None = None      # when the next Draft is due
     active: bool = True
     day: int = 0                       # day of the month it's due (31 = last day of short months); 0 = next_date's
+
+
+@dataclass
+class Asset:
+    """Equipment, a vehicle, tools or anything else the business owns and uses for more than a year (1.9): the
+    purchase record a tax professional needs to depreciate it, and what it's worth for insurance or a sale. It
+    carries into each new year's workbook until it's sold or gone. See assets.py."""
+    asset_id: str
+    name: str
+    kind: str = "Machinery & equipment"   # assets.KINDS
+    bought: date | None = None            # purchase date
+    in_service: date | None = None        # first used in the business; None = the day it was bought
+    cost: Decimal = ZERO                  # what it cost: price, tax, delivery and setup
+    vendor: str = ""
+    serial: str = ""                      # serial number or VIN
+    location: str = ""
+    business_pct: Decimal = Decimal("100")   # share of its use that's for the business
+    depreciation: Decimal = ZERO          # depreciation taken on tax returns so far (from the tax professional)
+    value: Decimal = ZERO                 # what it's worth now: an estimate or an appraisal (0 = not known)
+    value_date: date | None = None
+    expense_id: str = ""                  # the expense that paid for it (in the workbook for the year it was bought)
+    receipt_file: str = ""                # relative to the workbook's folder, like an expense's receipt
+    gone: date | None = None              # sold, traded in, scrapped, lost or stolen on this day
+    gone_how: str = ""                    # assets.GONE_HOW
+    sold_for: Decimal = ZERO              # money (or trade-in credit) received
+    notes: str = ""
 
 
 @dataclass

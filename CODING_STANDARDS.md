@@ -23,7 +23,7 @@ The package is built in layers. A module may import from its own layer or the la
 |---|---|---|---|
 | 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, `receipt_inbox`, Windows bridges (`receipt_watch`, `receipt_printer`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
 | 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
-| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 2. Business rules | `advances`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax`, `assets` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
 | 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
 | 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
@@ -101,6 +101,7 @@ Put it in the **lowest layer that every caller can import**:
 | A row of buttons / filters | `ui.common.FlowFrame` with `.group()`s (wraps instead of cutting off; never `pack(side="right")` in a bar) |
 | Tab names that fit | `ui.common.fit_tabs(notebook)` (App calls it on resize, text size and feature changes) |
 | Open a made file; safe file names | `ui.common.open_file`, `ui.common.safe_filename` |
+| Copy a receipt next to the workbook (never over another file) | `expenses.copy_receipt` (`expenses.file_receipt` for an expense, `assets.file_receipt` for an asset) |
 | Is the app waiting on the user? | `ui.common.app_busy(root)` (see 4.4) |
 | Per-PC settings | `App.settings` (`ui.common.Settings`); paths stored with `paths.store_path` / `resolve_path` |
 | Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir`, `paths.downloads_dir`; any other Windows folder: `paths.windows_known_folder(FOLDERID)` |
