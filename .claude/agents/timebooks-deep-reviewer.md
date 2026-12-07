@@ -1,6 +1,6 @@
 ---
 name: timebooks-deep-reviewer
-description: Occasional deep review of TimeBooks by a stronger model. Use on request, before a minor release (X.Y.0), after a large batch of work (for example a cloud session's branch), or when something went wrong in the field and the cause isn't clear. Goes past the changed lines into how they interact with the rest of the app, with real workbooks, Windows, time and money edge cases, and the PIN locks. Reads code and runs throwaway checks in temp folders; never edits the repo. Reports to the release manager (the timebooks-release skill) like timebooks-reviewer, and complements it rather than replacing it.
+description: Occasional deep review of TimeBooks by a stronger model. Started when the owner says "fable time" (the fable-time skill), on request, before a minor release (X.Y.0), after a large batch of work (for example a cloud session's branch), or when something went wrong in the field and the cause isn't clear. Goes past the changed lines into how they interact with the rest of the app, with real workbooks, Windows, time and money edge cases, and the PIN locks. Reads code and runs throwaway checks in temp folders; never edits the repo. Reports to the release manager (the timebooks-release skill) like timebooks-reviewer, and complements it rather than replacing it.
 tools: Read, Grep, Glob, Bash
 model: fable
 effort: high
