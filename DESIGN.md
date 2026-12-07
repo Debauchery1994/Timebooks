@@ -519,7 +519,8 @@ stored (collect W-9s).
   receipt", which the printer watch ignores), renames it "printed ...", then asks "Save this sale?" filled in from
   it and deletes it once answered. Pop-up off: printed and deleted. Another year's workbook open: renamed "kept ..."
   and the message says where it is. A receipt left over when TimeBooks closed carries on next time (a "waiting" one
-  is printed, a "printed" one asked about). Setup is PowerShell run with an administrator's OK (UAC), offered once
+  is printed, a "printed" one asked about). Setup needs an administrator's OK (UAC; how it's done: "1.10: TimeBooks
+  printer setup without PowerShell" below), offered once
   per PC when a workbook with Sales opens (settings `timebooks_printer`: "" / "done" / "declined"), again when the
   printer is gone or saves to an old folder (new drive letter), and any time from Sales > Receipt Pop-up.
 - **Check ALLDATA Export** (1.8; `alldata_import.py`, Sales tab button): reads ALLDATA's sales export (Sales.csv:
@@ -729,3 +730,22 @@ stored (collect W-9s).
   that tab is locked.
 - Schema 13: the `Recurring` sheet gets `WhenDue | AccountID`. A blank or unknown WhenDue reads as `check`, so
   older workbooks behave as before; an older copy of TimeBooks won't save a schema-13 workbook.
+
+## 1.10: TimeBooks printer setup without PowerShell
+- TimeBooks starts a copy of itself with an administrator's OK (ShellExecuteEx "runas", as before):
+  `TimeBooks.exe --setup-printer <…\incoming.pdf> <…\setup-result.txt>` (a portable copy runs its own exe; run from
+  source it's `python -m timecard …` from the repository folder). That copy opens no window and does only this
+  (`receipt_printer.setup_main`):
+  - checks the two paths (`check_setup_paths`): an absolute path to a file named `incoming.pdf` in a folder that
+    already exists, the answer file `setup-result.txt` beside it, and no quote, comma, `|`, tab or line break in
+    either. Anything else is refused (exit 2) and nothing is changed;
+  - removes an old "Receipts (TimeBooks)" printer (OpenPrinterW + DeletePrinter) and, if it saved to another
+    `…\incoming.pdf` (another drive letter), that old port (XcvDataW "DeletePort" on `,XcvMonitor Local Port`;
+    if Windows won't remove it, it's left and logged);
+  - adds the port (XcvDataW "AddPort" with the full path; already there is fine) and the printer (AddPrinterW,
+    PRINTER_INFO_2: driver "Microsoft Print To PDF", that port, print processor "winprint", datatype RAW);
+  - writes "OK" or what went wrong to the answer file and exits 0 (set up) or 1 (failed).
+- The window side is unchanged: the same exit code / None when the OK is cancelled, the answer file read for the
+  message, then the printer's port checked (`timebooks_printer_state`) before it counts as set up.
+- No PowerShell anywhere in the printer setup; the old setup script and its quoting helper are gone.
+

@@ -6,7 +6,8 @@ to PDF driver on a port that is a fixed file (the inbox's incoming.pdf), so it s
 receipt_inbox.py picks the file up; `print_pdf` sends it on to the receipt printer.
 
   * setting it up adds a printer and a port to Windows, which needs an administrator's OK (UAC). It's offered once
-    per PC, and only ever done when the owner says yes; nothing else in TimeBooks changes Windows
+    per PC, and only ever done when the owner says yes; nothing else in TimeBooks changes Windows. Since 1.10 it's
+    done by an elevated copy of TimeBooks through Windows' printer functions, never PowerShell (see below)
   * set up again when the inbox has moved (a portable drive with a new letter): the old printer and its port are
     removed first, so there's only ever one
   * receipts sent on to the receipt printer are printed as "TimeBooks receipt", so the receipt pop-up's own printer
@@ -16,7 +17,6 @@ receipt_inbox.py picks the file up; `print_pdf` sends it on to the receipt print
 """
 from __future__ import annotations
 
-import base64
 import logging
 import os
 import sys
@@ -30,7 +30,7 @@ PRINTER_NAME = "Receipts (TimeBooks)"
 PDF_DRIVER = "Microsoft Print To PDF"
 DOC_NAME = "TimeBooks receipt"   # the name receipts sent on to the receipt printer are printed under
 MAX_DPI = 300
-SETUP_SECONDS = 180   # how long to wait for the setup script once Windows has started it
+SETUP_SECONDS = 180   # how long to wait for the setup once Windows has started it
 ERROR_CANCELLED = 1223   # the administrator's OK was refused
 
 
@@ -53,47 +53,227 @@ def setup_state(port: str | None, incoming: Path) -> str:
         else "moved"
 
 
-_PS_QUOTES = "'‘’‚‛"   # PowerShell ends a '...' string at a curly quote too
+# ---- setting it up (1.10: Windows' own printer functions, no PowerShell)
+#
+# TimeBooks starts a copy of itself with an administrator's OK and `--setup-printer <incoming.pdf> <result file>`
+# (run_setup_elevated). That copy does nothing else: it checks the two paths (check_setup_paths), removes an old
+# TimeBooks printer and its old incoming.pdf port, adds the port and the printer through winspool (add_printer), and
+# writes "OK" or what went wrong to the result file (setup_main). An unsigned program starting hidden, elevated
+# PowerShell is the pattern virus scanners weigh most: Windows Defender removed TimeBooks after a setup on 12/6.
+
+SETUP_FLAG = "--setup-printer"
+RESULT_NAME = "setup-result.txt"
+LOCAL_PORT_MONITOR = ",XcvMonitor Local Port"
+PRINT_PROCESSOR = "winprint"
+PRINTER_ALL_ACCESS = 0x000F000C
+SERVER_ACCESS_ADMINISTER = 0x00000001
+ERROR_INSUFFICIENT_BUFFER = 122
+ERROR_ALREADY_EXISTS = 183
+ERROR_UNKNOWN_PRINTER_DRIVER = 1797
+ERROR_INVALID_PRINTER_NAME = 1801
+SETUP_OK, SETUP_FAILED, SETUP_REFUSED = 0, 1, 2   # the setup copy's exit codes
+_BAD_CHARS = set('"\r\n\t\0,|')   # nothing in the paths may end or split an argument, or read as a monitor name
 
 
-def _ps(text: str | Path) -> str:
-    """Text as a PowerShell '...' string: every kind of single quote doubled, so a folder named O’Neil can't end
-    the string early (and nothing in a path can run as the administrator)."""
-    return "'" + "".join(c * 2 if c in _PS_QUOTES else c for c in str(text)) + "'"
+def check_setup_paths(incoming: str | Path, result: str | Path) -> str | None:
+    """Why the elevated setup refuses these paths (None: they're fine). It only ever makes a port named
+    incoming.pdf in a folder that already exists, and writes its answer beside it; anything else is refused, so the
+    administrator's OK can't be turned to some other file."""
+    inc, res = Path(incoming), Path(result)
+    if any(c in _BAD_CHARS for c in str(inc) + str(res)):
+        return "The receipts folder's name has a character Windows printer ports can't use."
+    if not inc.is_absolute() or inc.name.lower() != INCOMING.lower():
+        return f"The printer can only save to a file called {INCOMING}."
+    if res.name.lower() != RESULT_NAME or os.path.normcase(str(res.parent)) != os.path.normcase(str(inc.parent)):
+        return "The setup's answer can only go beside the receipts file."
+    if not inc.parent.is_dir():
+        return f"The receipts folder isn't there: {inc.parent}"
+    return None
 
 
-def setup_script(incoming: Path, result: Path) -> str:
-    """PowerShell that (re)creates the TimeBooks printer saving to `incoming`, and writes "OK" or what went wrong to
-    `result` (the script runs as the administrator, maybe another account, so it can't simply print to us)."""
-    return f"""$ErrorActionPreference = 'Stop'
-$name = {_ps(PRINTER_NAME)}; $driver = {_ps(PDF_DRIVER)}
-$port = {_ps(incoming)}; $result = {_ps(result)}
-try {{
-    if (-not (Get-PrinterDriver -Name $driver -ErrorAction SilentlyContinue)) {{
-        throw "This PC doesn't have Microsoft Print to PDF. Turn it on in Windows Features, then try again."
-    }}
-    New-Item -ItemType Directory -Force -Path (Split-Path $port) | Out-Null
-    $old = Get-Printer -Name $name -ErrorAction SilentlyContinue
-    if ($old) {{
-        Remove-Printer -Name $name
-        if ($old.PortName -ne $port -and $old.PortName -like '*\\{INCOMING}') {{
-            Remove-PrinterPort -Name $old.PortName -ErrorAction SilentlyContinue
-        }}
-    }}
-    if (-not (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue)) {{ Add-PrinterPort -Name $port }}
-    Add-Printer -Name $name -DriverName $driver -PortName $port
-    Set-Content -LiteralPath $result -Value 'OK' -Encoding UTF8
-    exit 0
-}} catch {{
-    Set-Content -LiteralPath $result -Value $_.Exception.Message -Encoding UTF8
-    exit 1
-}}
-"""
+def self_command() -> tuple[str, list[str], str | None]:
+    """How to start TimeBooks itself: (program, arguments before ours, folder to start in). The installed or
+    portable app is its own exe; run from source it's this Python with -m timecard, started in the folder that holds
+    the package."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, [], None
+    return sys.executable, ["-m", "timecard"], str(Path(__file__).resolve().parent.parent)
 
 
-def run_as_admin(script: str, hwnd: int | None = None, timeout: float = SETUP_SECONDS) -> int | None:
-    """Run PowerShell `script` with an administrator's OK (Windows asks). Its exit code; None when the OK was
-    refused. Raises OSError when it couldn't be started or didn't finish in time. Blocks: call it off Tk's thread."""
+def setup_command(incoming: Path, result: Path) -> tuple[str, str, str | None]:
+    """(program, its command line, folder) for the elevated setup, each argument quoted the way Windows reads it."""
+    import subprocess
+    program, before, folder = self_command()
+    return program, subprocess.list2cmdline([*before, SETUP_FLAG, str(incoming), str(result)]), folder
+
+
+def _spooler_types():
+    """The winspool structures, in plain ctypes so they can be checked without Windows."""
+    import ctypes
+
+    LPWSTR, DWORD, PVOID = ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p
+
+    class PRINTER_DEFAULTSW(ctypes.Structure):
+        _fields_ = [("pDatatype", LPWSTR), ("pDevMode", PVOID), ("DesiredAccess", DWORD)]
+
+    class PRINTER_INFO_2W(ctypes.Structure):
+        _fields_ = [("pServerName", LPWSTR), ("pPrinterName", LPWSTR), ("pShareName", LPWSTR),
+                    ("pPortName", LPWSTR), ("pDriverName", LPWSTR), ("pComment", LPWSTR), ("pLocation", LPWSTR),
+                    ("pDevMode", PVOID), ("pSepFile", LPWSTR), ("pPrintProcessor", LPWSTR), ("pDatatype", LPWSTR),
+                    ("pParameters", LPWSTR), ("pSecurityDescriptor", PVOID), ("Attributes", DWORD),
+                    ("Priority", DWORD), ("DefaultPriority", DWORD), ("StartTime", DWORD), ("UntilTime", DWORD),
+                    ("Status", DWORD), ("cJobs", DWORD), ("AveragePPM", DWORD)]
+
+    return ctypes, PRINTER_DEFAULTSW, PRINTER_INFO_2W
+
+
+def printer_info(incoming: str | Path):
+    """The PRINTER_INFO_2W that adds the TimeBooks printer: Windows' PDF driver on the incoming.pdf port."""
+    _ctypes, _defaults, PRINTER_INFO_2W = _spooler_types()
+    info = PRINTER_INFO_2W()
+    info.pPrinterName, info.pPortName, info.pDriverName = PRINTER_NAME, str(incoming), PDF_DRIVER
+    info.pPrintProcessor, info.pDatatype = PRINT_PROCESSOR, "RAW"
+    info.pComment = "Receipts printed here are read by TimeBooks and printed on the receipt printer."
+    return info
+
+
+def _winspool():
+    ctypes, PRINTER_DEFAULTSW, PRINTER_INFO_2W = _spooler_types()
+    from ctypes import wintypes as w
+    ws = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    sig = {
+        "OpenPrinterW": ([w.LPWSTR, ctypes.POINTER(w.HANDLE), ctypes.POINTER(PRINTER_DEFAULTSW)], w.BOOL),
+        "ClosePrinter": ([w.HANDLE], w.BOOL),
+        "GetPrinterW": ([w.HANDLE, w.DWORD, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)], w.BOOL),
+        "DeletePrinter": ([w.HANDLE], w.BOOL),
+        "AddPrinterW": ([w.LPWSTR, w.DWORD, ctypes.POINTER(PRINTER_INFO_2W)], w.HANDLE),
+        "XcvDataW": ([w.HANDLE, w.LPCWSTR, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, w.DWORD,
+                      ctypes.POINTER(w.DWORD), ctypes.POINTER(w.DWORD)], w.BOOL),
+    }
+    for name, (args, res) in sig.items():
+        fn = getattr(ws, name)
+        fn.argtypes, fn.restype = args, res
+    return ctypes, w, ws, PRINTER_DEFAULTSW, PRINTER_INFO_2W
+
+
+class _Spooler:
+    """The winspool calls the setup makes, each checked (CODING_STANDARDS 4.5)."""
+
+    def __init__(self) -> None:
+        self.ctypes, self.w, self.ws, self.Defaults, self.Info2 = _winspool()
+
+    def err(self) -> int:
+        return self.ctypes.get_last_error()
+
+    def open(self, name: str, access: int, missing_ok: bool = False):
+        """A handle on a printer (or the port monitor); None when it isn't there and `missing_ok`."""
+        h = self.w.HANDLE()
+        defaults = self.Defaults(None, None, access)
+        if self.ws.OpenPrinterW(name, self.ctypes.byref(h), self.ctypes.byref(defaults)):
+            return h
+        err = self.err()
+        if missing_ok and err == ERROR_INVALID_PRINTER_NAME:
+            return None
+        raise OSError(f"Windows couldn't open \"{name}\" (error {err}).")
+
+    def close(self, h) -> None:
+        if not self.ws.ClosePrinter(h):
+            log.warning("Couldn't close a printer handle (error %s)", self.err())
+
+    def port_of(self, h) -> str:
+        need = self.w.DWORD()
+        if self.ws.GetPrinterW(h, 2, None, 0, self.ctypes.byref(need)) or self.err() != ERROR_INSUFFICIENT_BUFFER:
+            raise OSError(f"Windows couldn't read the old TimeBooks printer (error {self.err()}).")
+        buf = self.ctypes.create_string_buffer(need.value)
+        if not self.ws.GetPrinterW(h, 2, buf, need, self.ctypes.byref(need)):
+            raise OSError(f"Windows couldn't read the old TimeBooks printer (error {self.err()}).")
+        return self.ctypes.cast(buf, self.ctypes.POINTER(self.Info2)).contents.pPortName or ""
+
+    def port(self, action: str, port: str) -> None:
+        """AddPort / DeletePort on Windows' Local Port monitor (a port that's a file). Adding a port that's already
+        there is fine."""
+        hx = self.open(LOCAL_PORT_MONITOR, SERVER_ACCESS_ADMINISTER)
+        try:
+            data = self.ctypes.create_unicode_buffer(port)
+            need, status = self.w.DWORD(), self.w.DWORD()
+            if not self.ws.XcvDataW(hx, action, data, self.ctypes.sizeof(data), None, 0, self.ctypes.byref(need),
+                                    self.ctypes.byref(status)):
+                raise OSError(f"Windows couldn't {action} {port} (error {self.err()}).")
+            if status.value and not (action == "AddPort" and status.value == ERROR_ALREADY_EXISTS):
+                raise OSError(f"Windows couldn't {action} {port} (error {status.value}).")
+        finally:
+            self.close(hx)
+
+
+def add_printer(incoming: Path) -> None:
+    """(Re)create the TimeBooks printer saving to `incoming`. Needs an administrator; raises OSError saying what went
+    wrong. Only the elevated setup copy calls this, after check_setup_paths."""
+    sp = _Spooler()
+    old = sp.open(PRINTER_NAME, PRINTER_ALL_ACCESS, missing_ok=True)
+    old_port = ""
+    if old is not None:
+        try:
+            old_port = sp.port_of(old)
+            if not sp.ws.DeletePrinter(old):
+                raise OSError(f"Windows couldn't remove the old TimeBooks printer (error {sp.err()}).")
+        finally:
+            sp.close(old)
+    if (old_port and os.path.normcase(old_port) != os.path.normcase(str(incoming))
+            and old_port.lower().endswith("\\" + INCOMING.lower())):
+        try:   # only our own old port (another drive letter); if Windows won't remove it, it just stays
+            sp.port("DeletePort", old_port)
+        except OSError as exc:
+            log.warning("Old TimeBooks printer port left: %s", exc)
+    sp.port("AddPort", str(incoming))
+    info = printer_info(incoming)
+    h = sp.ws.AddPrinterW(None, 2, sp.ctypes.byref(info))
+    if not h:
+        err = sp.err()
+        if err == ERROR_UNKNOWN_PRINTER_DRIVER:
+            raise OSError("This PC doesn't have Microsoft Print to PDF. Turn it on in Windows Features, then try "
+                          "again.")
+        raise OSError(f"Windows didn't add the TimeBooks printer (error {err}).")
+    sp.close(h)
+
+
+def setup_main(args: list[str]) -> int:
+    """`TimeBooks --setup-printer <incoming.pdf> <result file>`, run with an administrator's OK: set up the printer
+    and write "OK" or what went wrong to the result file. SETUP_OK, SETUP_FAILED, or SETUP_REFUSED for paths
+    check_setup_paths turns down (the answer is still written when the result file's own place is the right one)."""
+    if len(args) != 2:
+        return SETUP_REFUSED
+    incoming, result = Path(args[0]), Path(args[1])
+    why = check_setup_paths(incoming, result)
+    code = SETUP_REFUSED if why else SETUP_OK
+    if why is None:
+        if not available():
+            why, code = "Setting up the TimeBooks printer needs Windows.", SETUP_FAILED
+        else:
+            try:
+                add_printer(incoming)
+            except OSError as exc:
+                why, code = (str(exc) or "Windows didn't add it."), SETUP_FAILED
+    answer_ok = (result.is_absolute() and result.name.lower() == RESULT_NAME and result.parent.is_dir()
+                 and not any(c in _BAD_CHARS for c in str(result)))
+    if answer_ok:
+        try:
+            result.write_text("OK" if why is None else why, encoding="utf-8")
+        except OSError:
+            pass   # the window still has the exit code
+    return code
+
+
+def run_setup_elevated(incoming: Path, result: Path, hwnd: int | None = None,
+                       timeout: float = SETUP_SECONDS) -> int | None:
+    """Start TimeBooks itself with an administrator's OK to set up the printer (setup_main). Its exit code; None when
+    the OK was refused. Raises OSError when it couldn't be started or didn't finish in time. Blocks: call it off
+    Tk's thread."""
+    program, params, folder = setup_command(incoming, result)
+    return _run_elevated(program, params, folder, hwnd, timeout)
+
+
+def _run_elevated(program: str, params: str, folder: str | None, hwnd: int | None, timeout: float) -> int | None:
+    """ShellExecuteEx "runas" and wait: the exit code, None when the administrator's OK was refused."""
     import ctypes
     from ctypes import wintypes as w
 
@@ -115,14 +295,12 @@ def run_as_admin(script: str, hwnd: int | None = None, timeout: float = SETUP_SE
     ole.CoInitializeEx.argtypes, ole.CoInitializeEx.restype = [ctypes.c_void_p, w.DWORD], ctypes.c_long
     ole.CoUninitialize.argtypes, ole.CoUninitialize.restype = [], None
 
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    params = f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}"
     info = SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = 0x40 | 0x100   # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
     info.hwnd = hwnd
-    info.lpVerb, info.lpFile, info.lpParameters = "runas", "powershell.exe", params
-    info.nShow = 0   # SW_HIDE
+    info.lpVerb, info.lpFile, info.lpParameters, info.lpDirectory = "runas", program, params, folder
+    info.nShow = 0   # SW_HIDE: the copy opens no window
     com = ole.CoInitializeEx(None, 0x2 | 0x4)   # apartment-threaded, no OLE1 DDE: ShellExecuteEx may need COM
     try:
         if not shell.ShellExecuteExW(ctypes.byref(info)):

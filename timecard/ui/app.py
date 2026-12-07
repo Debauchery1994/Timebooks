@@ -1779,8 +1779,9 @@ class App(tk.Tk):
 
     def setup_timebooks_printer(self, parent: tk.Misc | None = None,
                                 on_done: Callable[[bool], None] | None = None) -> None:
-        """Add (or fix) the TimeBooks printer: PowerShell with an administrator's OK, on a thread so the window
-        keeps drawing while Windows asks. on_done(True / False) runs on Tk's thread when it's over."""
+        """Add (or fix) the TimeBooks printer: a copy of TimeBooks started with an administrator's OK does it through
+        Windows' printer functions (receipt_printer.run_setup_elevated; no PowerShell since 1.10), on a thread so the
+        window keeps drawing while Windows asks. on_done(True / False) runs on Tk's thread when it's over."""
         if self._printer_setup is not None:
             self.status("The TimeBooks printer is being set up already.")
             return
@@ -1791,9 +1792,14 @@ class App(tk.Tk):
             messagebox.showerror("TimeBooks printer", f"Couldn't make the folder for receipts:\n{folder}\n\n{exc}",
                                  parent=parent or self)
             return
-        result = folder / "setup-result.txt"
+        result = folder / receipt_printer.RESULT_NAME
         receipt_inbox.Inbox.remove(result)
-        script = receipt_printer.setup_script(folder / receipt_inbox.INCOMING, result)
+        incoming = folder / receipt_inbox.INCOMING
+        why = receipt_printer.check_setup_paths(incoming, result)
+        if why is not None:
+            messagebox.showerror("TimeBooks printer", f"The TimeBooks printer can't be set up here.\n\n{why}",
+                                 parent=parent or self)
+            return
         try:
             hwnd = int(self.wm_frame(), 16)
         except (tk.TclError, ValueError):
@@ -1803,7 +1809,7 @@ class App(tk.Tk):
 
         def run() -> None:
             try:
-                q.put(("code", receipt_printer.run_as_admin(script, hwnd)))
+                q.put(("code", receipt_printer.run_setup_elevated(incoming, result, hwnd)))
             except OSError as exc:
                 q.put(("error", str(exc)))
             except Exception:  # noqa: BLE001 - say so in the window, don't die quietly on a thread
@@ -1908,6 +1914,9 @@ def _enable_dpi_awareness() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == receipt_printer.SETUP_FLAG:
+        # the copy started with an administrator's OK to set up the TimeBooks printer: that, and nothing else
+        return receipt_printer.setup_main(argv[1:])
     setup_logging()
     _enable_dpi_awareness()
     app = App(load_last=not argv)

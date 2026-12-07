@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from timecard import receipt_inbox as ri, receipt_printer as rp
 
@@ -87,33 +88,6 @@ class PrinterSetupTests(unittest.TestCase):
         incoming = Path(r"D:\TimeBooks Portable\Data\Invoices\incoming.pdf")
         self.assertEqual(rp.setup_state(r"d:\timebooks portable\data\invoices\INCOMING.PDF", incoming), "ok")
 
-    def test_script_names_the_printer_port_and_result(self):
-        incoming = Path(r"D:\Shop's PC\Data\Invoices") / ri.INCOMING
-        script = rp.setup_script(incoming, incoming.with_name("setup-result.txt"))
-        self.assertIn("'Receipts (TimeBooks)'", script)
-        self.assertIn("'Microsoft Print To PDF'", script)
-        self.assertIn(r"'D:\Shop''s PC\Data\Invoices\incoming.pdf'", script)   # quotes doubled for PowerShell
-        self.assertIn("Add-PrinterPort", script)
-        self.assertIn("Remove-Printer", script)        # an old one (other drive letter) goes first
-        self.assertIn(r"-like '*\incoming.pdf'", script)   # only our own old port is removed
-
-    def test_every_kind_of_single_quote_is_doubled(self):
-        # 1.8.1 review: PowerShell also ends a '...' string at a curly quote
-        self.assertEqual(rp._ps("O\u2019Neil's \u2018x\u2019 \u201a\u201b"),
-                         "'O\u2019\u2019Neil''s \u2018\u2018x\u2019\u2019 \u201a\u201a\u201b\u201b'")
-
-    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
-    def test_powershell_parses_the_script_for_a_curly_quote_folder(self):
-        import base64
-        import subprocess
-        incoming = Path("C:/Users/O\u2019Neil's PC/AppData/Roaming/TimeBooks/Invoices") / ri.INCOMING
-        script = rp.setup_script(incoming, incoming.with_name("setup-result.txt"))
-        b64 = base64.b64encode(script.encode("utf-16-le")).decode()
-        check = ("$s = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + b64 + "')); $e = $null; "
-                 "[void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); $e.Count")
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
-                             capture_output=True, text=True, timeout=60)
-        self.assertEqual(out.stdout.strip(), "0", out.stdout + out.stderr)   # parsed only, never run
 
     def test_pages_are_printed_actual_size_or_shrunk_to_fit(self):
         # letter at 600 dpi: 5100 x 6600 dots; printable area a little smaller
@@ -162,6 +136,70 @@ class PrintPdfTests(unittest.TestCase):
     def test_port_of_a_printer_that_isnt_there_is_missing_not_unknown(self):
         from timecard import receipt_watch
         self.assertEqual(receipt_watch.printer_port("No Such Printer 12345"), "")
+
+
+class PrinterSetupWithoutPowerShellTests(unittest.TestCase):
+    """1.10: the TimeBooks printer is set up by an elevated copy of TimeBooks through winspool, never PowerShell."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name) / "Shop's PC" / "Invoices"
+        self.folder.mkdir(parents=True)
+        self.incoming = self.folder / ri.INCOMING
+        self.result = self.folder / rp.RESULT_NAME
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_only_incoming_pdf_in_a_folder_that_exists(self):
+        self.assertIsNone(rp.check_setup_paths(self.incoming, self.result))
+        self.assertIn("incoming.pdf", rp.check_setup_paths(self.folder / "other.pdf", self.result))
+        self.assertIn("beside", rp.check_setup_paths(self.incoming, Path(self._tmp.name) / rp.RESULT_NAME))
+        self.assertIn("beside", rp.check_setup_paths(self.incoming, self.folder / "x.txt"))
+        gone = Path(self._tmp.name) / "gone" / ri.INCOMING
+        self.assertIn("isn't there", rp.check_setup_paths(gone, gone.with_name(rp.RESULT_NAME)))
+        self.assertIn("incoming.pdf", rp.check_setup_paths(Path("Invoices") / ri.INCOMING,
+                                                           Path("Invoices") / rp.RESULT_NAME))   # not absolute
+        for bad in ('a"b', "a,b", "a|b", "a\nb"):
+            odd = Path(self._tmp.name) / bad / ri.INCOMING
+            self.assertIn("character", rp.check_setup_paths(odd, odd.with_name(rp.RESULT_NAME)))
+
+    def test_the_command_line_is_timebooks_itself_never_powershell(self):
+        program, params, _folder = rp.setup_command(self.incoming, self.result)
+        self.assertNotIn("powershell", (program + params).lower())
+        self.assertIn(rp.SETUP_FLAG, params)
+        self.assertIn(f'"{self.incoming}"', params)   # quoted: the folder name has a space
+        self.assertTrue(params.endswith(f'"{self.result}"'))
+        with mock.patch.object(rp.sys, "frozen", True, create=True), \
+                mock.patch.object(rp.sys, "executable", r"D:\TimeBooks Portable\TimeBooks.exe"):
+            program, params, folder = rp.setup_command(self.incoming, self.result)
+        self.assertEqual((program, folder), (r"D:\TimeBooks Portable\TimeBooks.exe", None))
+        self.assertTrue(params.startswith(rp.SETUP_FLAG))
+        _p, params, folder = rp.setup_command(self.incoming, self.result)   # from source: -m timecard, from the repo
+        self.assertTrue(params.startswith("-m timecard " + rp.SETUP_FLAG))
+        self.assertTrue((Path(folder) / "timecard" / "receipt_printer.py").is_file())
+
+    def test_spooler_structures(self):
+        import ctypes
+        _c, defaults, info2 = rp._spooler_types()
+        if ctypes.sizeof(ctypes.c_void_p) == 8:   # the sizes Windows' own headers give on 64-bit
+            self.assertEqual(ctypes.sizeof(info2), 136)
+            self.assertEqual(ctypes.sizeof(defaults), 24)
+        info = rp.printer_info(self.incoming)
+        self.assertEqual((info.pPrinterName, info.pPortName, info.pDriverName, info.pPrintProcessor, info.pDatatype),
+                         (rp.PRINTER_NAME, str(self.incoming), rp.PDF_DRIVER, "winprint", "RAW"))
+
+    def test_setup_main_answers_in_the_result_file(self):
+        with mock.patch.object(rp, "available", return_value=False):   # never touches a real printer
+            self.assertEqual(rp.setup_main([str(self.incoming)]), rp.SETUP_REFUSED)
+            self.assertFalse(self.result.exists())
+            self.assertEqual(rp.setup_main([str(self.folder / "x.pdf"), str(self.result)]), rp.SETUP_REFUSED)
+            self.assertIn("incoming.pdf", self.result.read_text(encoding="utf-8"))
+            self.assertEqual(rp.setup_main([str(self.incoming), str(self.result)]), rp.SETUP_FAILED)
+            self.assertIn("needs Windows", self.result.read_text(encoding="utf-8"))
+        elsewhere = Path(self._tmp.name) / "x.txt"
+        self.assertEqual(rp.setup_main([str(self.incoming), str(elsewhere)]), rp.SETUP_REFUSED)
+        self.assertFalse(elsewhere.exists())   # never writes anywhere but a setup-result.txt
 
 
 if __name__ == "__main__":

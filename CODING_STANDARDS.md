@@ -108,7 +108,7 @@ Put it in the **lowest layer that every caller can import**:
 | Folders (portable or installed) | `paths.settings_dir`, `paths.documents_dir`, `paths.default_workbook_dir`, `paths.downloads_dir`; any other Windows folder: `paths.windows_known_folder(FOLDERID)` |
 | The text inside a PDF (not scanned) | `receipts_ocr.pdf_text_lines(path)` ([] when it has none: then OCR) |
 | Print a PDF on a printer (no dialog) | `receipt_printer.print_pdf(path, printer)` (raises `PrintError` with a plain message) |
-| Run PowerShell as administrator (UAC) | `receipt_printer.run_as_admin(script, hwnd)`, off Tk's thread |
+| Set up the TimeBooks printer as administrator (UAC) | `receipt_printer.run_setup_elevated(incoming, result, hwnd)`, off Tk's thread |
 | A printer's port (is a printer there?) | `receipt_watch.printer_port(name)` ("" missing, None unknown) |
 | Is a tab's feature on? Its name? The backup warning | `App.tab_shown(tab)`, `App.tab_label(tab)`, `App.backup_warning()` |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
@@ -189,13 +189,15 @@ When you add a shared helper, add it to this list in the same change.
 
 - **MUST** — nothing is installed on the PC. The app runs from a flash drive. Windows features are reached
   through `ctypes` or packages bundled in the build. The one exception is the TimeBooks printer (1.8): it adds a
-  printer and port that use Windows' own driver, only after the owner says yes and an administrator OKs it. Nothing
-  else changes Windows. A new package goes in `requirements.txt` with an exact
+  printer and port that use Windows' own driver, only after the owner says yes and an administrator OKs it. Since
+  1.10 that's done by a copy of TimeBooks itself (`--setup-printer`) through winspool, which refuses any path but an
+  `incoming.pdf` in a folder that exists. Nothing else changes Windows. A new package goes in `requirements.txt` with an exact
   version and must be bundled by PyInstaller.
 - **MUST** — every Windows API call has `argtypes` and `restype` set, and its return value is checked. A failed
   call means "unknown", never "empty" (an empty print queue is not the same as an unreadable one) *(1.7)*.
-- **MUST** — text put into a PowerShell script (paths, names) goes through `receipt_printer._ps`: PowerShell ends a
-  '...' string at curly quotes too *(1.8)*.
+- **MUST** — nothing that needs an administrator runs through PowerShell or another script host. An unsigned program
+  that starts hidden, elevated PowerShell is what virus scanners weigh most; use Windows' own functions through
+  `ctypes`, run by TimeBooks itself (`receipt_printer.run_setup_elevated`), and check every path it's given *(1.10)*.
 - **MUST** — a Windows-only feature checks `sys.platform == "win32"` (or the module's `available()`), and the
   rest of the app works without it.
 
@@ -296,6 +298,7 @@ When you add a shared helper, add it to this list in the same change.
 | 1.7 | The invoice PDF was deleted as soon as it filled the form, before Save could still be refused or skipped | 4.1 delete / move files only after the dialog has closed and its result is saved |
 | 1.7 | A Sick day with clock times left on it would have paid them as sick hours | time off counts only the hours typed in (`calc.leave_hours`) |
 | 1.7 | With Sales locked, the pop-up's "receipt #N is already recorded" question told whether a number was in the locked tab | 4.2 an add-only path's messages mustn't confirm or echo locked data |
-| 1.8 | The TimeBooks printer's setup script quoted paths for PowerShell with only the plain `'`; a curly ’ (O’Neil) ended the string early, and that script runs as administrator | 4.5 text put into a PowerShell script goes through `receipt_printer._ps`, which doubles every kind of single quote; a test has PowerShell parse the script |
+| 1.8 | The TimeBooks printer's setup script quoted paths for PowerShell with only the plain `'`; a curly ’ (O’Neil) ended the string early, and that script runs as administrator | (1.8: every kind of quote doubled; replaced in 1.10, below) |
 | 1.8 | After setting up the TimeBooks printer the pop-up could stay off (Sales locked, or the dialog cancelled), so its receipts printed but were never asked about | a setup that needs a setting on turns it on itself, not through a dialog on a lockable tab |
 | 1.9 | Home (not lockable itself) kept showing money and names after the other tabs locked, until another tab was picked; with Vendors locked, its 1099 reminder still named vendors | 4.2 a tab that sums up lockable tabs is built again on every lock change (`App._locks_changed`), and a shared helper takes a flag per locked area, not one flag for several |
+| 1.10 | Windows Defender removed TimeBooks 9 seconds after the TimeBooks printer was set up on the shop PC (Trojan:Win32/Bearfoos.A!ml): the setup ran hidden, elevated PowerShell | 4.5 nothing that needs an administrator goes through PowerShell; TimeBooks does it itself through winspool |
