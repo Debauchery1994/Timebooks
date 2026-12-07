@@ -32,17 +32,11 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.7 | **Dashboard**: revenue, expenses, payroll and profit by day, week, month or year, and hours worked, missed days and full weeks per person; **"Save this sale?"** when a receipt prints, filled in from the invoice PDF, with the credit card total; **Unpaid leave** and **No call no show** day types (unpaid days come off a salaried check); everything reachable at the largest text size |
 | 1.8 | **The TimeBooks printer**: print a receipt to it and "Save this sale?" fills itself in, with the receipt printed on your receipt printer; **check a sales export** for sales that were missed; **Profit & loss** report by month, quarter or year; tables scroll sideways at large text; the Sales tab shows whether the receipt pop-up is on |
 | 1.8.1 | Setting up the TimeBooks printer works for any folder name and always switches the receipt pop-up on |
+| 1.9 | **Home tab** with this month's money in and out, what's waiting for review, bills and taxes coming due, and reminders; **Reports** menu with **spending** by category and vendor and **sales** by month, customer and how they paid; a **tax pack** for your tax professional (Schedule C lines, 1099 list, mileage, every report as PDF and Excel); **estimated tax** by quarter with the due dates, and a **1099 reference sheet**; **Equipment & assets** list with purchase records for depreciation and appraisals; the installer no longer starts PowerShell |
 
 ## Coming next
 
-### 1.9 — Reports and taxes
-- Spending by category and vendor; sales by month and customer
-- A tax-professional pack (P&L, expenses by Schedule C category, 1099 totals, annual statements) as PDF and Excel
-- Quarterly estimated tax helper and a 1099 reference sheet for your tax preparer
-- Equipment and assets list with purchase records, for depreciation and appraisals
-
 ### 2.0 — Polish
-- Home tab with this month's money in and out, items waiting for review, bills coming due, and reminders
 - Search everywhere
 - Several businesses in one app, each with its own workbook
 - First-run setup wizard, in-app help, and a code-signed installer
