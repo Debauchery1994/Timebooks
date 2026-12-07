@@ -673,3 +673,28 @@ stored (collect W-9s).
     end (from the 10th; the month before until then; never past Dec 31); from December 1 the year-end checklist's
     steps left; from December 1 to the 1099 due date, how many are at or over the threshold and who has no W-9.
 - Nothing in the workbook changes.
+
+## 1.10: Settings menu in the top bar
+- A **⚙ Settings ▾** button in the top bar, left of A−/A+, opens every setup step in one menu (`setup_menu.py` has
+  its contents and rules; `App.run_setup_step` runs each with the method the tab's button or the File / Help menu
+  already uses). Nothing moved: the tab buttons and the File / Help items stay.
+- Groups (a submenu each): **Printers** (Set Up TimeBooks Printer… / …Again…, Receipt Pop-up…, Print Alignment
+  Test), **Backups** (Back Up Now, Backup Settings…, Restore from Backup…), **Year** (New Year Workbook…, Year-End
+  Checklist…), **Security** (Change PIN…, Change Security Question…, Lock PIN-Protected Tabs Now), **Phones**
+  (Clock-in QR Code…, Phone Photos for Receipts…), then **Repeating Expenses…**, **This computer** (Save
+  automatically ✓, Check for updates at startup ✓, Open TimeBooks when Windows starts ✓, Open Output Folder) and
+  **Company Settings…** as plain items.
+- A step whose feature is off is left out (Phones without the time clock or Expenses, the receipt steps without
+  Sales, the alignment test without Pay & Checks); a group left empty isn't shown. The TimeBooks printer only on
+  Windows; Open when Windows starts only in the installed or portable app. Without a workbook open, the steps that
+  need one are greyed out and the feature steps aren't shown.
+- A step that belongs to a tab behind the PIN (Receipt Pop-up: Sales; alignment test: Pay & Checks; Clock-in QR:
+  Time Card; Phone Photos and Repeating Expenses: Expenses; Company Settings) goes through `App.run_unlocked`: if the
+  tab is locked, TimeBooks switches to it so its own lock screen asks for the PIN (same tries and lockout), and the
+  step runs once the PIN is entered there. Picking another tab instead, Lock Now or opening a workbook drops it.
+  The other steps show and change nothing a lock protects.
+- Set Up TimeBooks Printer from this menu is also the way back after "no" to the offer: it clears the "declined"
+  answer first, and on success turns the receipt pop-up on (as the first-time setup does).
+- Back Up Now saves first, so the backup has what's on the screen.
+- At 200% text in a 1366x728 window, when the top bar has no room for the words, the button shows just ⚙; pointing at
+  it or tabbing to it names it in the status bar.

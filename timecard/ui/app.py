@@ -23,7 +23,7 @@ from ..calc import ZERO
 from ..models import Company
 from .. import (
     APP_NAME, __version__, advances, assets, backup, branding, calc, copies, money, paths, phone_upload,
-    receipt_inbox, receipt_printer, receipt_watch, security, timeclock, updates,
+    receipt_inbox, receipt_printer, receipt_watch, security, setup_menu, timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
@@ -33,6 +33,7 @@ from .common import (
     fit_tabs, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
     setup_logging, tag_role,
 )
+from .clock_dialog import set_starts_with_windows, starts_with_windows, startup_supported
 from .company_tab import CompanyTab
 from .expenses_tab import ExpensesTab
 from .vendors_tab import VendorsTab
@@ -50,6 +51,10 @@ from .pin import ChangePinDialog, PIN_UNLOCK_SECONDS, SecurityQuestionDialog
 from .timecard_tab import TimeCardTab
 from .update_dialogs import DownloadDialog, UpdateDialog
 from .yearlog_tab import YearLogTab
+
+
+SETTINGS_TEXT = "\u2699 Settings \u25be"   # the top bar's Settings button (1.10)
+SETTINGS_SHORT = "\u2699"
 
 
 class App(tk.Tk):
@@ -122,6 +127,7 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.exit)
         self._pin_until = 0.0        # when the PIN's 20 minutes are up (time.monotonic(); 0 = not entered)
         self._pin_warned = False
+        self._after_pin: tuple | None = None   # (tab, step) to run once the PIN is entered on that tab (run_unlocked)
         self._pin_job = self.after(10_000, self._pin_check)
         self.bind_all("<Control-s>", lambda e: (self.save(), "break")[1])
         self.bind_all("<Control-o>", lambda e: (self.open_dialog(), "break")[1])
@@ -206,6 +212,7 @@ class App(tk.Tk):
         self.update_idletasks()
         fit_tabs(self.nb)
         relayout_flows()
+        self._fit_settings_button()
         if hasattr(self, "timecard_tab") and self.book is not None:
             self.timecard_tab.update_totals()
             self.dashboard_tab.refresh()   # the charts take the theme's colours
@@ -360,6 +367,13 @@ class App(tk.Tk):
             b.bind("<FocusIn>", lambda e: self.status(tip))
             return b
 
+        self.btn_settings = hbtn(SETTINGS_TEXT, self.show_settings_menu,
+                                 "Settings: printers, backups, the year, the PIN, phones and this computer")
+        self.btn_settings.bind("<Enter>", lambda e: self.status(
+            "Settings: printers, backups, the year, the PIN, phones and this computer"))
+        self.btn_settings.pack(side="left", padx=(0, 10))
+        self._settings_menu = tk.Menu(self, tearoff=0)
+        self.v_start_with_windows = tk.BooleanVar(value=False)
         self.btn_smaller = hbtn("A\u2212", lambda: self.change_text_size(-1), "Smaller text (Ctrl+-)")
         self.btn_larger = hbtn("A+", lambda: self.change_text_size(1), "Larger text (Ctrl+=)")
         self.btn_theme = hbtn("\u25D0 Dark", self.cycle_theme, "Switch colour theme (View menu)")
@@ -389,6 +403,8 @@ class App(tk.Tk):
         self.hdr_logo.pack_forget()
         left.pack(side="left", fill="x", expand=True)   # packed last so the right side never clips
         self._hdr = hdr
+        self._hdr_left = left
+        hdr.bind("<Configure>", self._fit_settings_button, add="+")
 
     def _tick_today(self) -> None:
         """Today's date in the header, checked every minute so it turns over at midnight."""
@@ -635,6 +651,8 @@ class App(tk.Tk):
             return
         self.commit_pending()
         current = self.nb.nametowidget(self.nb.select())
+        if self._after_pin is not None and current is not self._after_pin[0]:
+            self._after_pin = None   # the owner went elsewhere instead of entering the PIN: don't run it later
         if current is not self.employees_tab:
             self.tin_key = None   # forgotten on leaving Employees, also when that tab isn't locked by the PIN
         if current in self.pin_tabs and current.locked:
@@ -799,6 +817,7 @@ class App(tk.Tk):
         current = self.nb.nametowidget(self.nb.select()) if self.nb.select() else None
         if lock_current:
             self._pin_until = 0.0
+            self._after_pin = None
         required = self.pin_tabs
         for tab in self.lockable_tabs:
             if tab in required and not tab.locked and not self.pin_session_open:
@@ -814,6 +833,135 @@ class App(tk.Tk):
         if self.book is not None:
             self.home_tab.refresh()
 
+    # ----- the Settings menu in the top bar (1.10; setup_menu.py)
+    def show_settings_menu(self) -> None:
+        """Every setup step in one place, built afresh each time so it follows the features, the open workbook and
+        the TimeBooks printer. One submenu per group keeps it short enough for a small screen at large text."""
+        m = self._settings_menu
+        for i in range(m.index("end") + 1 if m.index("end") is not None else 0):
+            if m.type(i) == "cascade":
+                self.nametowidget(m.entrycget(i, "menu")).destroy()
+        m.delete(0, "end")
+        company = self.book.company if self.book is not None else None
+        self.v_start_with_windows.set(starts_with_windows())
+        checks = {"autosave": self.v_autosave, "update_on_start": self.v_update_on_start,
+                  "start_with_windows": self.v_start_with_windows}
+        for title, rows in setup_menu.menu(company, windows=receipt_printer.available(),
+                                           installed=startup_supported()):
+            if title in setup_menu.FLAT:   # a group that's one step by nature is a plain item
+                target = m
+            else:
+                target = tk.Menu(m, tearoff=0)
+                m.add_cascade(label=title, menu=target)
+            for step, enabled in rows:
+                label = step.label
+                if step.key == "timebooks_printer":
+                    label = setup_menu.printer_label(self.timebooks_printer_state(),
+                                                     self.settings.data.get("timebooks_printer", ""))
+                kw = dict(label=label, command=lambda s=step: self.run_setup_step(s),
+                          state="normal" if enabled else "disabled")
+                if step.check:
+                    target.add_checkbutton(variable=checks[step.key], **kw)
+                else:
+                    target.add_command(**kw)
+        b = self.btn_settings
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    def run_setup_step(self, step: setup_menu.Step) -> None:
+        """Run a Settings menu step with the method its tab or the File menu already uses. A step that belongs to a
+        tab behind the PIN goes through run_unlocked."""
+        actions: dict[str, Callable[[], object]] = {
+            "timebooks_printer": self._settings_printer,
+            "receipt_popup": self.sales_tab.receipt_settings,
+            "alignment_test": self.payroll_tab.alignment_test,
+            "backup_now": self._settings_backup_now,
+            "backup_settings": self.open_backup,
+            "restore": self.restore_backup,
+            "new_year": self.new_year_workbook,
+            "year_end": self.year_end,
+            "change_pin": self.change_pin,
+            "security_question": self.change_security_question,
+            "lock_now": self.lock_pin_tabs,
+            "clock_qr": self.timecard_tab.show_clock_qr,
+            "phone_photos": self.expenses_tab.scan_from_phone,
+            "repeating": self.expenses_tab.manage_recurring,
+            "autosave": self._toggle_autosave,
+            "update_on_start": self._toggle_update_on_start,
+            "start_with_windows": self._toggle_start_with_windows,
+            "output_folder": self.open_output_folder,
+            "company": lambda: self.nb.select(self.company_tab),
+        }
+        action = actions[step.key]
+        tab = self._tab_for_lock(step.tab) if step.tab else None
+        if tab is None:
+            action()
+        else:
+            self.run_unlocked(tab, action, step.label.rstrip("\u2026"))
+
+    def _tab_for_lock(self, key: str):
+        """The tab with that lock key ("company" = Company Settings, whose lock is always on)."""
+        if key == "company":
+            return self.company_tab
+        return next((t for t in self.lockable_tabs if t.pin_key == key), None)
+
+    def run_unlocked(self, tab, action: Callable[[], object], what: str = "") -> None:
+        """Run `action`, which belongs to `tab`, now if the tab is open. If it's behind the PIN, go to the tab: its
+        own lock screen asks for the PIN (with its tries and lockout), and the action runs once the PIN is entered
+        there. Going to another tab instead drops it. Nothing here gets round PinLockable."""
+        if not tab.locked:
+            action()
+            return
+        self._after_pin = (tab, action)
+        self.nb.select(tab)
+        tab.overlay.focus_pin()
+        then = f" {what} opens after that." if what else ""
+        self.status(f"Enter the PIN to {tab.pin_purpose}.{then}")
+
+    def _settings_printer(self) -> None:
+        """Set Up TimeBooks Printer (Again) from the Settings menu. It's also the way back after the owner said no
+        to the offer: asking for it means that "no" no longer stands."""
+        if self.settings.data.get("timebooks_printer") == "declined":
+            self.settings.data["timebooks_printer"] = ""
+            self.settings.save()
+        self.setup_timebooks_printer(on_done=self._printer_ready)
+
+    def _settings_backup_now(self) -> None:
+        """Back Up Now: save first, so the backup has what's on the screen (as the Year-End Checklist does)."""
+        self.commit_pending()
+        if self.save():
+            self.backup_now()
+
+    def _toggle_start_with_windows(self) -> None:
+        on = bool(self.v_start_with_windows.get())
+        try:
+            set_starts_with_windows(on)
+        except OSError as exc:
+            log.warning("Start with Windows: %s", exc)
+            messagebox.showwarning(APP_NAME, f"Windows didn't allow that:\n{exc}", parent=self)
+        now = starts_with_windows()
+        self.v_start_with_windows.set(now)
+        self.company_tab.v_startup.set(now)   # the same tick box in Company Settings > Features
+        if now == on:
+            self.status("TimeBooks will open when Windows starts on this computer." if on else
+                        "TimeBooks won't open when Windows starts.")
+
+    def _fit_settings_button(self, _e=None) -> None:
+        """At large text on a small screen the top bar runs short of room: the Settings button then shows just its
+        gear (pointing at it or tabbing to it still says what it is in the status bar). Decided from the full
+        words' width every time, so it never flips back and forth."""
+        b, hdr = self.btn_settings, self._hdr
+        font = F("bold")
+        current = font.measure(b.cget("text"))
+        right = sum(w.winfo_reqwidth() for w in hdr.pack_slaves() if w is not self._hdr_left and w.winfo_ismapped())
+        right += font.measure(SETTINGS_TEXT) - current + scaled(80)   # as if the full words were shown; padding
+        room = hdr.winfo_width() - scaled(220)                         # keep some of the company name in view
+        want = SETTINGS_TEXT if right <= room else SETTINGS_SHORT
+        if b.cget("text") != want:
+            b.configure(text=want)
+
     # ----- the PIN's 20 minutes
     @property
     def pin_session_open(self) -> bool:
@@ -828,6 +976,9 @@ class App(tk.Tk):
             if tab.locked:
                 tab.unlock(quiet=tab is not entered_on)
         self._locks_changed()
+        pending, self._after_pin = self._after_pin, None
+        if pending is not None and not pending[0].locked:
+            self.after_idle(pending[1])   # the Settings step that asked for the PIN
 
     def _pin_check(self) -> None:
         self._pin_job = self.after(10_000, self._pin_check)   # first: a failed lock is tried again
@@ -844,6 +995,7 @@ class App(tk.Tk):
 
     def lock_pin_tabs(self) -> None:
         self._pin_until = 0.0
+        self._after_pin = None
         for tab in self.pin_tabs:
             tab.lock()
         current = self.nb.nametowidget(self.nb.select()) if self.nb.select() else None
