@@ -29,7 +29,7 @@ class HomeTab(ttk.Frame):
         super().__init__(master, padding=12)
         self.app = app
         self.items: dict[str, home.Item] = {}
-        page = scroll_page(self)
+        page = scroll_page(self, window_wide=True)   # tiles and bar wrap at large text; the list scrolls sideways
         self.v_title = tk.StringVar()
         ttk.Label(page, textvariable=self.v_title, style="Section.TLabel").pack(anchor="w")
         self.tiles = FlowFrame(page, gap=10)
@@ -66,7 +66,7 @@ class HomeTab(ttk.Frame):
         self.tree.bind("<Return>", lambda e: self.open_selected())
         self.v_hidden = tk.StringVar()
         ttk.Label(page, textvariable=self.v_hidden, style="Muted.TLabel", wraplength=900).pack(anchor="w",
-                                                                                             pady=(6, 0))
+                                                                                             pady=(6, 8))
 
     @property
     def book(self):

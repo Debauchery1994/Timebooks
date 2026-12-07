@@ -269,7 +269,7 @@ class AssetsTab(PinLockable, ttk.Frame):
     def __init__(self, master, app: "App"):
         super().__init__(master, padding=12)
         self.app = app
-        page = scroll_page(self)   # at large text on a small screen the page scrolls; nothing is cut off
+        page = scroll_page(self, window_wide=True)   # at large text the bar wraps and the list scrolls sideways
         bar = FlowFrame(page, gap=12)   # wraps at large text instead of cutting buttons off
         bar.pack(fill="x")
         g = bar.group()
@@ -313,6 +313,10 @@ class AssetsTab(PinLockable, ttk.Frame):
     def on_pin_unlock(self, quiet: bool) -> None:
         self.refresh()
         super().on_pin_unlock(quiet)
+
+    def on_pin_lock(self) -> None:   # nothing of it stays behind the lock screen
+        self.tree.delete(*self.tree.get_children())
+        self.v_summary.set("")
 
     def refresh(self) -> None:
         if self.book is None or self.locked:

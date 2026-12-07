@@ -61,7 +61,7 @@ class DashboardTab(PinLockable, ttk.Frame):
         ttk.Button(g, text="▶", width=3, command=lambda: self.move(1)).pack(side="left")
         ttk.Button(g, text="Today", command=self.go_today).pack(side="left", padx=(8, 0))
         g = bar.group()
-        reports_btn = ttk.Menubutton(g, text="Reports ▾")
+        reports_btn = ttk.Menubutton(g, text="Reports")   # the button draws its own arrow
         menu = tk.Menu(reports_btn, tearoff=0)
         menu.add_command(label="Profit & Loss…", command=self.profit_loss)
         menu.add_command(label="Spending…", command=self.spending)

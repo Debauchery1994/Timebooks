@@ -687,11 +687,13 @@ class ScrollFrame(ttk.Frame):
     fit_width: for a side panel (see side_panel): the frame is as wide as its content, and the vertical scrollbar
     shows only when the content is taller than the window (large text, small screens).
     fill_height: for a whole page (see scroll_page): the content fills the window's height when it fits (so lists
-    packed with expand=True still grow), and scrolls when it doesn't."""
+    packed with expand=True still grow), and scrolls when it doesn't.
+    window_wide: the content is never wider than the window: a wide table is narrowed and scrolls sideways itself
+    (style_tree), so the button bars above it (FlowFrame) wrap instead of running off the right edge."""
 
-    def __init__(self, master, fit_width: bool = False, fill_height: bool = False, **kw):
+    def __init__(self, master, fit_width: bool = False, fill_height: bool = False, window_wide: bool = False, **kw):
         super().__init__(master, **kw)
-        self.fit_width, self.fill_height = fit_width, fill_height
+        self.fit_width, self.fill_height, self.window_wide = fit_width, fill_height, window_wide
         self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=P["bg"])
         self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.hsb = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
@@ -717,7 +719,8 @@ class ScrollFrame(ttk.Frame):
                 else:
                     self.vsb.grid_remove()
                     self.canvas.yview_moveto(0)
-            want = max(self.canvas.winfo_width(), self.inner.winfo_reqwidth())
+            want = (self.canvas.winfo_width() if self.window_wide and self.canvas.winfo_width() > 1 else
+                    max(self.canvas.winfo_width(), self.inner.winfo_reqwidth()))
             self.canvas.itemconfigure(self._win, width=want)
             high = max(self.inner.winfo_reqheight(), 1)
             if self.fill_height:
@@ -729,8 +732,24 @@ class ScrollFrame(ttk.Frame):
                     self.vsb.grid_remove()
                     self.canvas.yview_moveto(0)
             self.canvas.configure(scrollregion=(0, 0, want, high))
+            if self.window_wide and self.inner.winfo_width() > want > 1:
+                # The canvas can keep the content at its old, wider size after the width is set (seen when a tab is
+                # first shown): fit again when idle, a few times at most (never a busy loop, CODING_STANDARDS 4.4).
+                if not getattr(self, "_refit", False) and getattr(self, "_refits", 0) < 3:
+                    self._refit, self._refits = True, getattr(self, "_refits", 0) + 1
+                    self.after_idle(self._refit_now)
+            else:
+                self._refits = 0
         except tk.TclError:
             pass
+
+    def _refit_now(self) -> None:
+        self._refit = False
+        try:
+            self.canvas.itemconfigure(self._win, width=self.canvas.winfo_width() - 1)
+        except tk.TclError:
+            return
+        self._fit()
 
     def _xset(self, lo, hi) -> None:
         self.hsb.set(lo, hi)
@@ -765,10 +784,11 @@ class ScrollFrame(ttk.Frame):
         self.canvas.yview_moveto(0)
 
 
-def scroll_page(master, **pack) -> ttk.Frame:
+def scroll_page(master, window_wide: bool = False, **pack) -> ttk.Frame:
     """A page that fills `master` and scrolls when its content doesn't fit (large text on a small screen), so nothing
-    on it is ever out of reach. Put the page's widgets in the frame returned."""
-    sf = ScrollFrame(master, fill_height=True)
+    on it is ever out of reach. Put the page's widgets in the frame returned. `window_wide`: for a page with a wide
+    table (see ScrollFrame)."""
+    sf = ScrollFrame(master, fill_height=True, window_wide=window_wide)
     sf.pack(fill="both", expand=True, **pack)
     return sf.inner
 
