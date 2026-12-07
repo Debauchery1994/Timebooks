@@ -807,6 +807,12 @@ class App(tk.Tk):
                 tab.unlock(quiet=True)
         if current in required and current.locked:
             current.overlay.focus_pin()
+        self._locks_changed()
+
+    def _locks_changed(self) -> None:
+        """Home shows what the unlocked tabs would, so it's built again whenever a tab locks or unlocks."""
+        if self.book is not None:
+            self.home_tab.refresh()
 
     # ----- the PIN's 20 minutes
     @property
@@ -821,6 +827,7 @@ class App(tk.Tk):
         for tab in sorted(self.lockable_tabs, key=lambda t: t is entered_on):   # its status message comes last
             if tab.locked:
                 tab.unlock(quiet=tab is not entered_on)
+        self._locks_changed()
 
     def _pin_check(self) -> None:
         self._pin_job = self.after(10_000, self._pin_check)   # first: a failed lock is tried again
@@ -842,6 +849,7 @@ class App(tk.Tk):
         current = self.nb.nametowidget(self.nb.select()) if self.nb.select() else None
         if current in self.pin_tabs:
             current.overlay.focus_pin()
+        self._locks_changed()
         self.status("Locked tabs locked.")
 
     def change_pin(self) -> None:

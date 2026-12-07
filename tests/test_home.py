@@ -12,7 +12,7 @@ from timecard.models import (
 from test_dashboard import _book
 
 D = Decimal
-ALL = {"dashboard", "expenses", "vendors", "payroll", "accounts", "employees"}
+ALL = {"dashboard", "expenses", "vendors", "payroll", "accounts", "employees", "company"}
 TODAY = date(2026, 12, 6)   # a Sunday: the weekly pay period 11/23-11/29 has ended
 
 
@@ -60,6 +60,17 @@ class LockTests(unittest.TestCase):
             tabs = {i.tab for i in h.all_items} - set(home.ACTIONS) - {""}
             self.assertLessEqual(tabs, {area}, area)
         self.assertEqual(home.build(b, {"accounts"}, TODAY).cash, D("5000"))
+
+    def test_estimated_tax_needs_company_settings(self):
+        b = _home_book()
+        b.sales.append(Sale("S9", date(2026, 6, 1), "I9", "Big", D("90000"), D("0"), D("0")))
+        h = home.build(b, ALL - {"company"}, date(2026, 12, 20))   # the household's income is in Company Settings
+        self.assertFalse([i for i in h.coming_due if "estimated tax" in i.text])
+
+    def test_1099_reminder_leaves_out_locked_vendors(self):
+        h = home.build(_home_book(), ALL - {"vendors"}, TODAY)
+        text = " ".join(i.text for i in h.all_items)
+        self.assertNotIn("Ace Glass", text)
 
     def test_features_off_show_nothing(self):
         b = _home_book()
@@ -123,8 +134,10 @@ class ItemTests(unittest.TestCase):
     def test_estimated_tax(self):
         b = _home_book()
         b.sales.append(Sale("S9", date(2026, 6, 1), "I9", "Big", D("90000"), D("0"), D("0")))
-        h = home.build(b, {"dashboard"}, date(2026, 12, 20))
+        h = home.build(b, {"dashboard", "company"}, date(2026, 12, 20))
         tax = [i for i in h.coming_due if "estimated tax" in i.text]
+        self.assertIn("about $", tax[0].text)
+        self.assertIn("estimated from the profit so far", tax[0].text)
         self.assertEqual([i.text[:2] for i in tax], ["Q1", "Q2", "Q3", "Q4"])   # nothing paid: three late
         self.assertEqual([i.level for i in tax], [home.LATE] * 3 + [home.SOON])
         self.assertEqual(tax[-1].when, date(2027, 1, 15))

@@ -145,12 +145,12 @@ def _coming_due(book: "TimecardBook", today: date, open_areas: set[str]) -> list
                 names = ", ".join(people[:4]) + (f" and {len(people) - 4} more" if len(people) > 4 else "")
                 out.append(Item(f"Pay period {prev[0]:%m/%d}-{prev[1]:%m/%d} ended; not paid yet: {names}",
                                 "payroll", SOON, prev[1]))
-    if "dashboard" in open_areas and (co.use_expenses or co.use_sales):
+    if {"dashboard", "company"} <= open_areas and (co.use_expenses or co.use_sales):
         est = esttax.estimate(book, min(today, date(co.year, 12, 31)))
         for q in est.quarters:
             if q.to_pay > 0 and q.due <= ahead:
-                out.append(Item(f"{q.name} estimated tax for {co.year}: {calc.fmt_money(q.to_pay)} "
-                                f"(Accounts > Money Out, kind Estimated tax)", "dashboard", _soon(q.due, today),
+                out.append(Item(f"{q.name} estimated tax for {co.year}: about {calc.fmt_money(q.to_pay)}, "
+                                f"estimated from the profit so far (Reports > Estimated Tax)", "dashboard", _soon(q.due, today),
                                 q.due, q.to_pay))
     return out
 
@@ -182,7 +182,8 @@ def _reminders(book: "TimecardBook", today: date, open_areas: set[str], backup_w
                             LATE if today.year > co.year else SOON, date(co.year, 12, 31)))
     due_1099 = taxpack.form_1099_due(co.year)
     if year_end <= today <= due_1099 and ("employees" in open_areas or "vendors" in open_areas):
-        people = taxpack.recipients_1099(book, contractors="employees" in open_areas)
+        people = taxpack.recipients_1099(book, contractors="employees" in open_areas,
+                                         vendors="vendors" in open_areas)
         over = [p for p in people if p.at_or_over]
         if over:
             no_w9 = [p.name for p in over if not p.w9_on_file]

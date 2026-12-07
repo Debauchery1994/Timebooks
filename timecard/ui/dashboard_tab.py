@@ -230,6 +230,10 @@ class DashboardTab(PinLockable, ttk.Frame):
         book = self.book
         if book is None or self.locked:
             return
+        if self.app.company_tab.locked:
+            messagebox.showinfo("Estimated Tax", "The estimate shows your household's income and tax from Company "
+                                "Settings. Enter the PIN on a locked tab first, then try again.", parent=self)
+            return
         out = self.app.output_path(f"Estimated Tax {book.company.year}.pdf")
         if out is None:
             return
@@ -263,9 +267,13 @@ class DashboardTab(PinLockable, ttk.Frame):
             return
         with_statements = not self.app.employees_tab.locked
         with_assets = not self.app.assets_tab.locked
+        with_estimate = not self.app.company_tab.locked
         assets_note = ("" if with_assets or not book.assets else
                        "\n\nThe equipment and assets list is left out while the Assets tab is locked; unlock it "
                        "first to include it.")
+        if not with_estimate:
+            assets_note += ("\n\nThe estimated tax is left out while Company Settings is locked (it shows your "
+                            "household's income); enter the PIN first to include it.")
         if not messagebox.askokcancel(
                 "Tax Pack",
                 f"Make the {book.company.year} tax pack for your tax professional?\n\n"
@@ -277,7 +285,8 @@ class DashboardTab(PinLockable, ttk.Frame):
                 + assets_note + "\n\nMaking it again replaces the files in that folder.", parent=self):
             return
         try:
-            files = taxpack.export(book, folder, include_statements=with_statements, include_assets=with_assets)
+            files = taxpack.export(book, folder, include_statements=with_statements, include_assets=with_assets,
+                                   include_estimate=with_estimate)
         except PermissionError:
             messagebox.showerror("Tax Pack", "A file in the tax pack folder is open in another program. Close it "
                                  "and try again.", parent=self)

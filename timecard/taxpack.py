@@ -103,10 +103,11 @@ class Recipient1099:
         return self.amount >= self.threshold
 
 
-def recipients_1099(book: "TimecardBook", contractors: bool = True) -> list[Recipient1099]:
+def recipients_1099(book: "TimecardBook", contractors: bool = True, vendors: bool = True) -> list[Recipient1099]:
     """Everyone paid this year who may need a 1099-NEC, those at or over the threshold first, then largest first.
     Owners take draws, not pay, and are never listed. No tax ID numbers, only whether one is on file. Without
-    `contractors` (the Employees tab is locked), only vendors."""
+    `contractors` (the Employees tab is locked), no contractors; without `vendors` (the Vendors tab is locked), no
+    vendors."""
     from . import statements   # build_statements lives with the statement PDFs (layer 4); only its figures used
 
     threshold = Decimal(str(book.company.form_1099_threshold))
@@ -117,7 +118,7 @@ def recipients_1099(book: "TimecardBook", contractors: bool = True) -> list[Reci
             continue
         out.append(Recipient1099(e.employee_id, e.full_name, "Contractor", e.address1, e.address2, st.gross,
                                  e.w9_on_file, bool(e.tin_enc), threshold))
-    for v, amount in vendors_mod.vendor_1099_totals(book, book.company.year):
+    for v, amount in vendors_mod.vendor_1099_totals(book, book.company.year) if vendors else []:
         out.append(Recipient1099(v.vendor_id, v.name, "Vendor", v.address1, v.address2, amount, v.w9_on_file, None,
                                  threshold))
     return sorted(out, key=lambda r: (not r.at_or_over, -r.amount, r.name.lower()))
@@ -235,11 +236,12 @@ def _safe(s: str) -> str:
 # --------------------------------------------------------------------------- output (layer 4)
 
 def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool = True,
-           include_assets: bool = True) -> list[Path]:
+           include_assets: bool = True, include_estimate: bool = True) -> list[Path]:
     """Write the pack into '<out_dir>\\<Company> Tax Pack <year>' (made if needed; files there are replaced) and
     return the files written, the summary first. Without `include_statements` (the Employees tab is locked), what
     each person was paid is left out: no annual statements, and no contractors on the 1099 list. Without
-    `include_assets` (the Assets tab is locked), no assets list; purchases still come off the Schedule C lines."""
+    `include_assets` (the Assets tab is locked), no assets list; purchases still come off the Schedule C lines.
+    Without `include_estimate` (Company Settings is locked: the household's income), no Estimated Tax PDF."""
     from . import statements
 
     folder = Path(out_dir) / folder_name(book)
@@ -247,12 +249,17 @@ def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool =
     year = book.company.year
     pack = build(book, contractors=include_statements)
     with_assets = include_assets and bool(book.assets)
-    files = [render_summary(book, pack, folder / f"Tax Pack Summary {year}.pdf", include_statements, with_assets),
+    files = [render_summary(book, pack, folder / f"Tax Pack Summary {year}.pdf", include_statements, with_assets,
+                            include_estimate),
              export_xlsx(book, pack, folder / f"Tax Pack {year}.xlsx", with_assets),
              reports.render_profit_loss(book, folder / f"Profit and Loss {year}.pdf", "Year", 1),
              reports.render_spending(book, folder / f"Spending {year}.pdf", "Year", 1),
-             render_1099_sheet(book, folder / f"1099 Reference Sheet {year}.pdf", include_statements),
-             esttax.render(book, folder / f"Estimated Tax {year}.pdf")]
+             render_1099_sheet(book, folder / f"1099 Reference Sheet {year}.pdf", include_statements)]
+    estimate = folder / f"Estimated Tax {year}.pdf"
+    if include_estimate:
+        files.append(esttax.render(book, estimate))
+    else:
+        estimate.unlink(missing_ok=True)   # one from an earlier pack would no longer match
     if pack.sales_count:
         files.append(reports.render_sales_report(book, folder / f"Sales {year}.pdf", "Year", 1))
     if with_assets:
@@ -266,7 +273,7 @@ def export(book: "TimecardBook", out_dir: str | Path, include_statements: bool =
 
 
 def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, with_statements: bool = True,
-                   with_assets: bool = True) -> Path:
+                   with_assets: bool = True, with_estimate: bool = True) -> Path:
     """The pack's first page: the year on Schedule C lines, pay, mileage, vendor 1099 totals, what to finish."""
     from html import escape
 
@@ -328,7 +335,8 @@ def render_summary(book: "TimecardBook", pack: TaxPack, out_path: str | Path, wi
         files.append("Sales by month, customer and how they paid")
     if with_assets and book.assets:
         files.append("Equipment & Assets: what's owned, bought and sold, with cost and depreciation taken")
-    files.append("Estimated Tax: the quarterly estimate and the estimated tax payments recorded")
+    if with_estimate:
+        files.append("Estimated Tax: the quarterly estimate and the estimated tax payments recorded")
     if with_statements:
         files.append("Annual Statements (PDF and Excel): what each person was paid; no pay rates or tax ID numbers")
     story.append(Paragraph("In this folder", head))

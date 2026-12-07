@@ -573,7 +573,10 @@ stored (collect W-9s).
 - The Dashboard's reports are under one **Reports ▾** button: Profit & Loss…, Spending…, Sales…, then Estimated Tax,
   1099 Reference Sheet and Tax Pack…. All are behind the Dashboard's PIN lock; what shows a contractor's pay (the
   1099 sheet, the annual statements and contractors on the tax pack's 1099 list) also needs the Employees tab
-  unlocked.
+  unlocked. The Estimated Tax PDF shows the household's income and tax from Company Settings, so it needs Company
+  Settings unlocked (the PIN entered); the tax pack leaves it out until then. Vendor names, addresses and W-9 status
+  on the 1099 sheet and tax pack go with the Dashboard's lock: they're what a tax professional needs, and the PIN's
+  20 minutes opens every tab at once.
 
 ## 1.9: Estimated tax and the 1099 reference sheet
 - Reports > **Estimated Tax** (`esttax.py`): a PDF of the workbook year's federal estimated tax by Form 1040-ES
@@ -655,7 +658,10 @@ stored (collect W-9s).
   unlocked tabs would: each item belongs to an area (the lock key of the tab that handles it) and `home.build` gets
   the open areas. Money (this month so far and last month: sales before tax in; expenses and pay on checks out;
   profit) is the Dashboard's; cash in the accounts is Accounts'. Backups and the year-end checklist carry no figures
-  and always show. A feature that's off shows nothing. A note lists the tabs whose items are hidden.
+  and always show. A feature that's off shows nothing. A note lists the tabs whose items are hidden. Home is built
+  again whenever any tab locks or unlocks (the 20 minutes running out, Lock Now, the PIN entered, a workbook opened),
+  not only when it's selected. The estimated tax to pay also needs Company Settings open (the household's figures),
+  and the 1099 reminder names vendors only while the Vendors tab is open.
 - To do, late first then by date ("Soon" = within 30 days); double-click or Open goes to the tab (or the Backup /
   Year-End Checklist window):
   - Waiting for review: Draft expenses (scanned, or added by a repeating expense).

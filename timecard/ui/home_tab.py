@@ -74,7 +74,10 @@ class HomeTab(ttk.Frame):
 
     def open_areas(self) -> set[str]:
         """The lock keys of the tabs that are open (not locked by the PIN)."""
-        return {t.pin_key for t in self.app.lockable_tabs if t.pin_key and not t.locked}
+        areas = {t.pin_key for t in self.app.lockable_tabs if t.pin_key and not t.locked}
+        if not self.app.company_tab.locked:
+            areas.add("company")   # the household's income and tax, behind the estimated tax amounts
+        return areas
 
     def refresh(self) -> None:
         if self.book is None:

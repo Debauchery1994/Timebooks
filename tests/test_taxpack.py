@@ -125,6 +125,9 @@ class Form1099Tests(unittest.TestCase):
             finally:
                 wb.close()
 
+    def test_locked_vendors_leaves_vendors_out(self):
+        self.assertEqual({r.kind for r in taxpack.recipients_1099(self.b, vendors=False)}, {"Contractor"})
+
     def test_due_date(self):
         self.assertEqual(taxpack.form_1099_due(2026), date(2027, 2, 1))   # Jan 31, 2027 is a Sunday
         self.assertEqual(taxpack.form_1099_due(2025), date(2026, 2, 2))   # Jan 31, 2026 is a Saturday
@@ -153,6 +156,14 @@ class Form1099Tests(unittest.TestCase):
             names = {f.name for f in taxpack.export(b, tmp, include_statements=False)}
             self.assertFalse([n for n in names if "Annual Statements" in n])
             self.assertNotIn("Sales 2026.pdf", names)
+
+    def test_without_the_estimate(self):
+        b = _pack_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            taxpack.export(b, tmp)
+            files = taxpack.export(b, tmp, include_estimate=False)   # Company Settings locked
+            self.assertNotIn("Estimated Tax 2026.pdf", {f.name for f in files})
+            self.assertFalse((Path(tmp) / "Shop Tax Pack 2026" / "Estimated Tax 2026.pdf").exists())
 
     def test_workbook(self):
         b = _pack_book()
