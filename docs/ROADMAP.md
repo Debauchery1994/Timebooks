@@ -36,6 +36,22 @@ checks, and keeping track of what the business spends and takes in, all in one w
 
 ## Coming next
 
+### 1.10 — Everything set up from one place
+- A **Settings** button in the top bar, beside Save and the text size, that opens a menu of every setup step,
+  so nothing has to be hunted for on a tab:
+  - **Printers:** set up the TimeBooks receipt printer, receipt pop-up, check alignment test
+  - **Backups:** back up now, backup folder and password, restore from a backup
+  - **Year:** start the new year's workbook, year-end checklist
+  - **Security:** change the PIN or security question, lock tabs now
+  - **Phones:** clock-in QR code, phone photos for receipts
+  - **This computer:** save automatically, check for updates at startup, open TimeBooks when Windows starts,
+    output folder
+  - **Company Settings…**
+- The usual buttons stay where they are on the tabs too
+- Setting up the TimeBooks printer no longer runs a PowerShell script, so Windows security doesn't mistake it for
+  something harmful
+- Uninstalling while TimeBooks is open asks you to close it first
+
 ### 2.0 — Polish
 - Search everywhere
 - Several businesses in one app, each with its own workbook
