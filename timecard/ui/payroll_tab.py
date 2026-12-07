@@ -201,6 +201,26 @@ class PayrollTab(PinLockable, ttk.Frame):
             self.cb_period.current(i)
             self._chose_period()
 
+    def go_to_period(self, start: date) -> None:
+        """Home's "Pay period ... not paid yet" (1.10): that period, calculated."""
+        if self.book is None or self.locked:
+            return
+        self.views.select(0)
+        idx = next((i for i, p in enumerate(self.periods) if p[0] == start), None)
+        if idx is None:
+            self.app.status("That pay period isn't in this workbook's year.", error=True)
+            return
+        self.cb_period.current(idx)
+        self._chose_period()
+        self.calculate(quiet=True)
+
+    def pay_vendor(self, vendor_id: str) -> None:
+        """Home's "Pay <vendor> by check" (1.10): the Vendor Checks page, Pay Bills with their bills ticked."""
+        if self.book is None or self.locked or not self.book.company.use_vendors:
+            return
+        self.views.select(self.vendor_panel)
+        self.vendor_panel.pay(vendor_id)
+
     def _chose_period(self) -> None:
         self.period_chosen = True   # keep the user's choice instead of the automatic default
         self.on_period_change()

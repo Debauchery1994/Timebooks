@@ -214,10 +214,11 @@ class PayBillsDialog(ModalDialog):
     """Write a check to a vendor: tick the bills it pays (or type an amount and memo). result = dict for
     vendor_payments.record_payment (built in apply, before the window closes)."""
 
-    def __init__(self, master, book, vendor: Vendor):
+    def __init__(self, master, book, vendor: Vendor, tick_all: bool = False):
         self.book, self.vendor = book, vendor
         self.bills = vp.unpaid_bills(book, vendor)
-        self.ticked: set[str] = set()
+        # Home's "Pay <vendor> by check" (1.10) opens it with every unpaid bill ticked; untick any it doesn't pay
+        self.ticked: set[str] = {e.expense_id for e in self.bills} if tick_all else set()
         super().__init__(master, f"Pay {vendor.name}")
 
     def body(self, f):
@@ -231,13 +232,17 @@ class PayBillsDialog(ModalDialog):
         self.tree.grid(row=1, column=0, columnspan=4, sticky="nsew", pady=(6, 4))
         self.tree.bind("<Double-1>", self._toggle)
         for e in self.bills:
-            self.tree.insert("", "end", iid=e.expense_id, values=("", f"{e.expense_date:%m/%d/%Y}",
-                                                                 e.memo or e.category, fmt_money(e.amount)))
+            self.tree.insert("", "end", iid=e.expense_id, values=("\u2714" if e.expense_id in self.ticked else "",
+                                                                 f"{e.expense_date:%m/%d/%Y}", e.memo or e.category,
+                                                                 fmt_money(e.amount)))
         ttk.Label(f, text=("Double-click the bills this check pays (expenses marked 'paid by check' with no check yet)."
                            if self.bills else "No unpaid bills for this vendor: type the amount and a memo."),
                   style="Muted.TLabel", wraplength=460).grid(row=2, column=0, columnspan=4, sticky="w")
         self.e_date, self.e_amount, self.e_memo = ttk.Entry(f, width=14), ttk.Entry(f, width=14), ttk.Entry(f, width=40)
         self.e_date.insert(0, date.today().isoformat())
+        ticked = sum((e.amount for e in self.bills if e.expense_id in self.ticked), ZERO)
+        if ticked:
+            self.e_amount.insert(0, f"{ticked:.2f}")
         self.cb_cat = ttk.Combobox(f, values=self.book.categories, width=24)
         self.cb_cat.set(self.vendor.default_category or "")
         accts = sorted((a for a in self.book.accounts.values() if a.active), key=lambda a: a.name.lower())

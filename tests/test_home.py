@@ -152,5 +152,44 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(ye.level, home.LATE)
 
 
+
+class SnoozeAndNoticeTests(unittest.TestCase):
+    """1.10: items can be snoozed, come back when they change, and this PC's notices show under Reminders."""
+
+    def test_snooze_hides_until_the_date_and_counts_it(self):
+        b = _home_book()
+        phone = next(i for i in home.build(b, ALL, TODAY).coming_due if i.ref == "R2")
+        self.assertEqual((phone.kind, phone.level), ("repeat", home.LATE))
+        b.company.home_snoozes = home.snooze("", phone, date(2026, 12, 13), TODAY)
+        h = home.build(b, ALL, TODAY)
+        self.assertNotIn("R2", [i.ref for i in h.coming_due])
+        self.assertEqual((h.snoozed, h.snoozed_late), (1, 1))
+        self.assertIn("R2", [i.ref for i in home.build(b, ALL, date(2026, 12, 13)).coming_due])   # snooze over
+
+    def test_a_changed_item_comes_back(self):
+        b = _home_book()
+        phone = next(i for i in home.build(b, ALL, TODAY).coming_due if i.ref == "R2")
+        b.company.home_snoozes = home.snooze("", phone, date(2027, 1, 1), TODAY)
+        b.recurring[1].amount = D("95")
+        self.assertIn("R2", [i.ref for i in home.build(b, ALL, TODAY).coming_due])
+
+    def test_unreadable_snoozes_hide_nothing_and_ended_ones_are_dropped(self):
+        b = _home_book()
+        b.company.home_snoozes = "not json"
+        self.assertEqual(home.build(b, ALL, TODAY).snoozed, 0)
+        it = home.Item("x", "", kind="drafts")
+        text = home.snooze('{"old:": {"until": "2026-01-01", "fp": "|"}}', it, date(2026, 12, 7), TODAY)
+        self.assertEqual(list(home.read_snoozes(text)), ["drafts:"])
+
+    def test_pc_notices_are_reminders(self):
+        n = home.pc_notice("The drive D: is almost full (1.8 MB free).", "disk")
+        h = home.build(_home_book(), set(), TODAY, notices=[n])
+        self.assertIn(n, h.reminders)
+        self.assertEqual(n.level, home.LATE)
+
+    def test_every_item_has_a_kind(self):
+        h = home.build(_home_book(), ALL, TODAY, backup_warning="No backup yet")
+        self.assertEqual([i.text for i in h.all_items if not i.kind], [])
+
 if __name__ == "__main__":
     unittest.main()

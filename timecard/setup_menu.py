@@ -50,6 +50,7 @@ GROUPS: tuple[tuple[str, tuple[Step, ...]], ...] = (
         Step("backup_now", "Back Up Now"),
         Step("backup_settings", "Backup Settings…", book=False),
         Step("restore", "Restore from Backup…", book=False),
+        Step("clear_old_copies", "Clear Old Copies…"),
     )),
     ("Year", (
         Step("new_year", "New Year Workbook…", book=False),
@@ -73,6 +74,7 @@ GROUPS: tuple[tuple[str, tuple[Step, ...]], ...] = (
         Step("start_with_windows", "Open TimeBooks when Windows starts", needs=NEEDS_INSTALLED, book=False,
              check=True),
         Step("output_folder", "Open Output Folder"),
+        Step("setup_checklist", "Setup Checklist…", book=False),
     )),
     ("Company", (
         Step("company", "Company Settings…", tab="company"),

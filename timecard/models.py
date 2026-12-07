@@ -136,6 +136,8 @@ class Company:
     lock_assets: bool = False
     # Books closed through this date (ISO, "" = open): nothing dated on or before it can be changed (1.5).
     closed_through: str = ""
+    # Home's snoozed to-do items (1.10): JSON {item key: {"until": ISO date, "fp": what it showed}}; see home.py.
+    home_snoozes: str = ""
     workbook_id: str = ""
     save_ids: str = ""
     last_saved_on: str = ""

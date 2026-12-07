@@ -536,6 +536,32 @@ class AccountsTab(PinLockable, ttk.Frame):
         money.finish(self.book, aid, through, st, chosen)
         self._changed(f"Reconciled {self.book.accounts[aid].name} through {through:%m/%d/%Y}.")
 
+    def reconcile_account(self, account_id: str) -> None:
+        """Home's "Reconcile <account> through <date>" (1.10): that account's Reconcile window."""
+        if self.book is None or self.locked:
+            return
+        self.refresh()
+        if self.atree.exists(account_id):
+            self.atree.selection_set(account_id)
+            self.atree.see(account_id)
+        self.reconcile()
+
+    def add_estimated_tax(self, quarter: str, amount: Decimal | None = None) -> None:
+        """Home's estimated tax item (1.10): Money Out with kind Estimated tax, the year and quarter in the memo (as
+        the Estimated Tax report reads it) and the estimate filled in, to change if the payment differs."""
+        if self.book is None or self.locked:
+            return
+        if not self.book.accounts:
+            messagebox.showinfo("Money In / Out", "Add your accounts first (Edit Accounts).", parent=self)
+            return
+        when = min(max(date.today(), date(self.book.company.year, 1, 1)), date(self.book.company.year, 12, 31))
+        m = AccountEntry(money.next_entry_id(self.book.account_entries), when, self.selected_account(),
+                         money.ESTIMATED_TAX, amount or ZERO, f"{self.book.company.year} {quarter}")
+        r = EntryDialog(self, self.book, m).show()
+        if r is not None:
+            self.book.account_entries.append(r)
+            self._changed(f"Recorded the {quarter} estimated tax payment of {fmt_money(r.amount)}.")
+
     def undo_reconcile(self) -> None:
         aid = self.selected_account() if self.book is not None and not self.locked else ""
         last = money.last_reconciliation(self.book, aid) if aid else None

@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from .app import App
 
 
+SHOW_CHOICES = ("Everything", "Drafts to review")
+
+
 class ExpenseDialog(ModalDialog):
     """Add or edit one expense. result = the Expense, plus the receipt file chosen to attach (not filed yet)."""
 
@@ -616,10 +619,11 @@ class RecurringDialog(ModalDialog):
     WHEN_SHORT = {expenses.RECORD: "Recorded for me", expenses.CHECK: "Added to check",
                   expenses.REMIND: "Reminder only"}
 
-    def __init__(self, master, book, start_with: Recurring | None = None):
+    def __init__(self, master, book, start_with: Recurring | None = None, select: str = ""):
         self.book = book
         self.changed = False
         self.start_with = start_with   # "Make this repeat…" on a vendor: open the form filled in for a new one
+        self.select = select           # Home's item for one: picked in the list
         super().__init__(master, "Repeating Expenses")
 
     def body(self, f):
@@ -641,6 +645,9 @@ class RecurringDialog(ModalDialog):
                   "choose Repeats on the expense, or Make This Repeat on a vendor.", style="Muted.TLabel",
                   wraplength=scaled(620)).pack(anchor="w", pady=(8, 0))
         self.fill()
+        if self.select and self.tree.exists(self.select):
+            self.tree.selection_set(self.select)
+            self.tree.see(self.select)
         if self.start_with is not None:
             self.after_idle(lambda: self.add(self.start_with))
         return self.tree
@@ -872,6 +879,11 @@ class ExpensesTab(PinLockable, ttk.Frame):
         for w in (self.cb_month, self.cb_cat):
             w.bind("<<ComboboxSelected>>", lambda e: self.reload())
         self.e_vendor.bind("<KeyRelease>", lambda e: self.reload())
+        ttk.Label(top, text="Show").pack(side="left", padx=(8, 0))
+        self.cb_show = ttk.Combobox(top, state="readonly", width=16, values=SHOW_CHOICES)
+        self.cb_show.current(0)
+        self.cb_show.pack(side="left", padx=6)
+        self.cb_show.bind("<<ComboboxSelected>>", lambda e: self.reload())
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=(10, 0))
@@ -913,7 +925,31 @@ class ExpensesTab(PinLockable, ttk.Frame):
     def shown(self) -> list[Expense]:
         m = self.cb_month.current()
         cat = self.cb_cat.get() if self.cb_cat.current() > 0 else ""
-        return [e for e in self.book.expenses if expenses.matches(e, m or None, cat, self.e_vendor.get())]
+        drafts_only = self.cb_show.current() == 1
+        return [e for e in self.book.expenses if expenses.matches(e, m or None, cat, self.e_vendor.get())
+                and (not drafts_only or e.status == "Draft")]
+
+    def review_drafts(self) -> None:
+        """Home's "N expenses to review" (1.10): only the drafts, oldest first, and the first one open."""
+        if self.book is None or self.locked:
+            return
+        self.cb_month.current(0)
+        self.cb_cat.set("All categories")
+        self.e_vendor.delete(0, "end")
+        self.cb_show.current(1)
+        self.sort_col, self.sort_desc = "date", False
+        self.reload()
+        first = next((i for i in self.tree.get_children() if i != "__total__"), None)
+        if first is None:
+            self.app.status("No expenses are waiting for review.")
+            return
+        self.tree.selection_set(first)
+        self.tree.see(first)
+        self.edit()
+
+    def show_repeating(self, recurring_id: str) -> None:
+        """Home's repeating expense item (1.10): the Repeating list with it picked."""
+        self.manage_recurring(select=recurring_id)
 
     def sort_by(self, col: str) -> None:
         self.sort_desc = not self.sort_desc if col == self.sort_col else False
@@ -1216,11 +1252,11 @@ class ExpensesTab(PinLockable, ttk.Frame):
             return
         MileageDialog(self, self.book, self.app).show()
 
-    def manage_recurring(self, start_with: Recurring | None = None) -> None:
-        """Expenses > Repeating… (and Settings > Repeating Expenses…, Vendors > Make This Repeat…)."""
+    def manage_recurring(self, start_with: Recurring | None = None, select: str = "") -> None:
+        """Expenses > Repeating… (and Settings > Repeating Expenses…, Vendors > Make This Repeat…, Home)."""
         if self.book is None or self.locked:
             return
-        dlg = RecurringDialog(self, self.book, start_with)
+        dlg = RecurringDialog(self, self.book, start_with, select)
         dlg.show()
         if dlg.changed:   # the list changes as you go; Close (or the window's X) keeps it
             self.app.mark_dirty()

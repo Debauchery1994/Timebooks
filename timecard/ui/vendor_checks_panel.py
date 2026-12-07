@@ -84,15 +84,21 @@ class VendorChecksPanel(ttk.Frame):
         self.refresh()
         self.cb_vendor.current(self.vendor_ids.index(v.vendor_id))
 
-    def pay(self) -> None:
+    def pay(self, vendor_id: str = "") -> None:
+        """Pay Bills for the chosen vendor; `vendor_id` (Home's "Pay <vendor> by check", 1.10) picks that vendor and
+        ticks their unpaid bills."""
         if self.book is None or self.locked:
             return
+        if vendor_id:
+            self.refresh()
+            if vendor_id in self.vendor_ids:
+                self.cb_vendor.current(self.vendor_ids.index(vendor_id))
         i = self.cb_vendor.current()
         v = self.book.vendors.get(self.vendor_ids[i]) if 0 <= i < len(self.vendor_ids) else None
         if v is None:
             messagebox.showinfo("Pay Bills", "Choose the vendor first (or add one with New vendor…).", parent=self)
             return
-        r = PayBillsDialog(self, self.book, v).show()
+        r = PayBillsDialog(self, self.book, v, tick_all=bool(vendor_id)).show()
         if r is None:
             return
         if money.is_closed(self.book, r["check_date"]):

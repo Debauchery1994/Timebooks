@@ -1,14 +1,19 @@
 """Home tab (2.0): this month's money in and out, cash in the accounts, and one to-do list (waiting for review,
-coming due, reminders), late first. Double-click an item, or select it and press Open, to go where it's handled.
-Only what the unlocked tabs show is here (home.py)."""
+coming due, reminders), late first. Only what the unlocked tabs show is here (home.py).
+
+1.10: Open (or double-click) goes straight to the work, not just the tab: the first draft to review, Pay Bills with
+the vendor's bills ticked, that account's Reconcile window, that pay period, the repeating expense, an estimated tax
+payment filled in. Snooze… hides an item for a day, a week or until a date (until it changes). Notices about this PC
+(the drive almost full, the receipt pop-up not working) show under Reminders."""
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+from datetime import date, timedelta
+from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
 from .. import home
-from .common import FlowFrame, P, fmt_money, scroll_page, style_tree
+from .common import FlowFrame, ModalDialog, P, fmt_money, parse_date, scroll_page, style_tree
 
 if TYPE_CHECKING:
     from .app import App
@@ -51,6 +56,7 @@ class HomeTab(ttk.Frame):
         g = bar.group()
         ttk.Label(g, text="To do", style="Section.TLabel").pack(side="left", padx=(0, 12))
         ttk.Button(g, text="Open", command=self.open_selected).pack(side="left")
+        ttk.Button(g, text="Snooze\u2026", command=self.snooze_selected).pack(side="left", padx=(6, 0))
         ttk.Button(g, text="Refresh", command=self.refresh).pack(side="left", padx=(6, 0))
         self.tree = ttk.Treeview(page, columns=("when", "date", "what"), show="tree headings", selectmode="browse",
                                  height=12)
@@ -65,8 +71,10 @@ class HomeTab(ttk.Frame):
         self.tree.bind("<Double-1>", lambda e: self.open_selected())
         self.tree.bind("<Return>", lambda e: self.open_selected())
         self.v_hidden = tk.StringVar()
-        ttk.Label(page, textvariable=self.v_hidden, style="Muted.TLabel", wraplength=900).pack(anchor="w",
-                                                                                             pady=(6, 8))
+        hidden = ttk.Frame(page)
+        hidden.pack(fill="x", pady=(6, 8))
+        ttk.Label(hidden, textvariable=self.v_hidden, style="Muted.TLabel", wraplength=900).pack(side="left")
+        self.btn_unsnooze = ttk.Button(hidden, text="Show Snoozed", command=self.unsnooze_all)
 
     @property
     def book(self):
@@ -85,7 +93,8 @@ class HomeTab(ttk.Frame):
         areas = self.open_areas()
         exported = (self.app.settings.data.get("statements_exported") or {}).get(str(self.book.path), "")
         h = home.build(self.book, areas, backup_warning=self.app.backup_warning(),
-                       last_backup_iso=self.app.settings.data.get("last_backup_iso", ""), statements_exported=exported)
+                       last_backup_iso=self.app.settings.data.get("last_backup_iso", ""), statements_exported=exported,
+                       notices=self.app.pc_notices())
         late = f"  ·  {h.late} late" if h.late else ""
         self.v_title.set(f"{h.today:%A, %B} {h.today.day}{late}")
         self._money(h)
@@ -103,8 +112,15 @@ class HomeTab(ttk.Frame):
                     WHEN[it.level], f"{it.when:%m/%d/%Y}" if it.when else "", it.text))
         hidden = [self.app.tab_label(t) for t in self.app.lockable_tabs
                   if t.pin_key in AREAS and t.locked and self.app.tab_shown(t)]
-        self.v_hidden.set(("Hidden while locked by the PIN: " + "; ".join(hidden) + ". Enter the PIN on any locked tab "
-                           "to see them here too.") if hidden else "")
+        said = ("Hidden while locked by the PIN: " + "; ".join(hidden) + ". Enter the PIN on any locked tab to see "
+                "them here too.") if hidden else ""
+        if h.snoozed:   # nothing disappears without a trace
+            late = f", {h.snoozed_late} of them late" if h.snoozed_late else ""
+            said = (said + " " if said else "") + f"Snoozed: {h.snoozed} item{'s' if h.snoozed != 1 else ''}{late}."
+            self.btn_unsnooze.pack(side="left", padx=(10, 0))
+        else:
+            self.btn_unsnooze.pack_forget()
+        self.v_hidden.set(said)
 
     def _money(self, h: home.Home) -> None:
         m, last = h.month, h.last_month
@@ -132,17 +148,102 @@ class HomeTab(ttk.Frame):
             self.v_tile["cash"].set("—")
             self.v_tile_sub["cash"].set("Accounts locked or none" if self.book.company.use_expenses else "")
 
-    def open_selected(self) -> None:
+    def _selected(self) -> home.Item | None:
         sel = self.tree.selection()
-        it = self.items.get(sel[0]) if sel else None
+        return self.items.get(sel[0]) if sel else None
+
+    def open_selected(self) -> None:
+        """Go straight to the work for the item (1.10). Each goes through the tab's own PIN lock (run_unlocked);
+        Home only lists items from open tabs, but the 20 minutes may have run out since."""
+        it = self._selected()
         if it is None:
             return
-        if it.tab == "backup":
-            self.app.open_backup()
-        elif it.tab == "year_end":
-            self.app.year_end()
-        else:
-            tab = next((t for t in self.app.lockable_tabs if t.pin_key == it.tab), None)
-            if tab is not None and self.app.tab_shown(tab):
-                self.app.nb.select(tab)
+        app = self.app
+        tab = next((t for t in app.lockable_tabs if t.pin_key == it.tab), None)
+        actions = {
+            "drafts": lambda: app.expenses_tab.review_drafts(),
+            "repeat": lambda: app.expenses_tab.show_repeating(it.ref),
+            "vendor_bills": lambda: app.payroll_tab.pay_vendor(it.ref),
+            "unpaid_period": lambda: app.payroll_tab.go_to_period(date.fromisoformat(it.ref)),
+            "reconcile": lambda: app.accounts_tab.reconcile_account(it.ref),
+            "est_tax": lambda: app.accounts_tab.add_estimated_tax(it.ref, it.amount),
+        }
+        tabs = {"drafts": app.expenses_tab, "repeat": app.expenses_tab, "vendor_bills": app.payroll_tab,
+                "unpaid_period": app.payroll_tab, "reconcile": app.accounts_tab, "est_tax": app.accounts_tab}
+        if it.kind == "backup":
+            app.open_backup()
+        elif it.kind == "year_end":
+            app.year_end()
+        elif it.kind == "disk":
+            app.offer_clear_old_copies()
+        elif it.kind == "popup":
+            app.show_setup_checklist()
+        elif it.kind in actions and app.tab_shown(tabs[it.kind]):
+            target = tabs[it.kind]
+            app.nb.select(target)
+            app.run_unlocked(target, actions[it.kind])
+        elif tab is not None and app.tab_shown(tab):
+            app.nb.select(tab)
         self.refresh()
+
+    def snooze_selected(self) -> None:
+        it = self._selected()
+        if it is None or self.book is None:
+            messagebox.showinfo("Snooze", "Pick an item in the list first.", parent=self)
+            return
+        if not it.kind:
+            return
+        until = SnoozeDialog(self, it).show()
+        if until is None:
+            return
+        self.book.company.home_snoozes = home.snooze(self.book.company.home_snoozes, it, until, date.today())
+        self.app.mark_dirty()
+        self.refresh()
+        self.app.status(f"Snoozed until {until:%m/%d/%Y}; it comes back sooner if it changes.{self.app.save_hint()}")
+
+    def unsnooze_all(self) -> None:
+        if self.book is None or not self.book.company.home_snoozes:
+            return
+        self.book.company.home_snoozes = home.unsnooze_all(self.book.company.home_snoozes)
+        self.app.mark_dirty()
+        self.refresh()
+
+
+class SnoozeDialog(ModalDialog):
+    """Hide a to-do item for 1 day, 1 week, or until a date. result = the date it comes back."""
+
+    def __init__(self, master, item: home.Item):
+        self.item = item
+        super().__init__(master, "Snooze")
+
+    def body(self, f):
+        ttk.Label(f, text=self.item.text, wraplength=420).pack(anchor="w")
+        self.v = tk.StringVar(value="1")
+        for label, days in home.SNOOZE_CHOICES:
+            ttk.Radiobutton(f, text=f"For {label}", value=str(days), variable=self.v).pack(anchor="w", pady=(4, 0))
+        row = ttk.Frame(f)
+        row.pack(anchor="w", pady=(4, 0))
+        ttk.Radiobutton(row, text="Until", value="date", variable=self.v).pack(side="left")
+        self.e_date = ttk.Entry(row, width=12)
+        self.e_date.insert(0, f"{date.today() + timedelta(days=14):%m/%d/%Y}")
+        self.e_date.pack(side="left", padx=(6, 0))
+        self.e_date.bind("<FocusIn>", lambda e: self.v.set("date"))
+        ttk.Label(f, text="It comes back sooner if it changes (a new amount or due date).", style="Muted.TLabel",
+                  wraplength=420).pack(anchor="w", pady=(8, 0))
+        return None
+
+    def apply(self) -> bool:
+        choice = self.v.get()
+        if choice == "date":
+            try:
+                until = parse_date(self.e_date.get())
+            except ValueError as exc:
+                messagebox.showerror("Snooze", str(exc), parent=self)
+                return False
+            if until <= date.today():
+                messagebox.showerror("Snooze", "Choose a date after today.", parent=self)
+                return False
+        else:
+            until = date.today() + timedelta(days=int(choice))
+        self.result = until
+        return True

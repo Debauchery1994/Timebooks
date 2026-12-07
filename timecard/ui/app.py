@@ -22,8 +22,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ..calc import ZERO
 from ..models import Company
 from .. import (
-    APP_NAME, __version__, advances, assets, backup, branding, calc, copies, money, paths, phone_upload,
-    receipt_inbox, receipt_printer, receipt_watch, security, setup_menu, timeclock, updates,
+    APP_NAME, __version__, advances, assets, backup, branding, calc, copies, diskspace, home, money, paths,
+    phone_upload, receipt_inbox, receipt_printer, receipt_watch, security, setup_check, setup_menu, timeclock,
+    updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
@@ -48,6 +49,7 @@ from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog
 from .employees_tab import EmployeesTab
 from .payroll_tab import PayrollTab
 from .pin import ChangePinDialog, PIN_UNLOCK_SECONDS, SecurityQuestionDialog
+from .setup_checklist import SetupChecklistDialog
 from .timecard_tab import TimeCardTab
 from .update_dialogs import DownloadDialog, UpdateDialog
 from .yearlog_tab import YearLogTab
@@ -89,6 +91,12 @@ class App(tk.Tk):
                                          cursor="hand2")
         self.lbl_backup_warn.pack(side="right", padx=(0, 16))
         self.lbl_backup_warn.bind("<Button-1>", lambda e: self.open_backup())
+        # the drive almost full (1.10, diskspace.py): stays until there's room; click it to clear old copies
+        self.v_disk_warn = tk.StringVar(value="")
+        self.lbl_disk_warn = ttk.Label(status, textvariable=self.v_disk_warn, style="StatusErr.TLabel", cursor="hand2")
+        self.lbl_disk_warn.pack(side="right", padx=(0, 16))
+        self.lbl_disk_warn.bind("<Button-1>", lambda e: self.offer_clear_old_copies())
+        self._space = diskspace.Space(diskspace.UNKNOWN, 0, 0, "")
 
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
@@ -143,6 +151,7 @@ class App(tk.Tk):
         self.refresh_branding()
 
         self.after(2000, self._check_backup_health)
+        self.after(3000, self._check_disk_space)
         self._update_thread: threading.Thread | None = None
         self._autosave_job: str | None = None
         self.clock: timeclock.ClockServer | None = None   # the phone clock-in page, while turned on
@@ -155,6 +164,7 @@ class App(tk.Tk):
             self.after(4000, self._startup_update_check)
         # the receipt pop-up: a background watcher on the receipt printer hands printed jobs to Tk through a queue
         self._receipt_watch: receipt_watch.PrinterWatch | None = None
+        self._receipt_watch_error = ""   # why watching the receipt printer stopped (Home warns, 1.10)
         self._receipt_jobs: queue.Queue = queue.Queue()
         self._receipt_job: str | None = None
         self._receipt_pending = 0
@@ -510,10 +520,17 @@ class App(tk.Tk):
                         "Open it again to see those changes, or use File > Save to replace them.", error=True)
             return
         self._snapshot_before_first_autosave()
+        space = self._check_disk_space(again=False)
         try:
             self.book.save()
         except WorkbookError as exc:
             log.warning("Autosave failed: %s", exc)
+            if space.level == diskspace.CRITICAL:
+                self._autosave_failed = True
+                self.status(f"Could not save automatically: {diskspace.warning(space, paths.is_portable())} "
+                            "The workbook as last saved is safe.", error=True)
+                self._schedule_autosave(AUTOSAVE_RETRY_MS)
+                return
             self._autosave_failed = True
             self.status(f"Could not save automatically ({exc}). Close the workbook in other programs; "
                         "TimeBooks will try again.", error=True)
@@ -620,7 +637,9 @@ class App(tk.Tk):
             self.settings.add_recent(book.path)
             self._rebuild_recent()
         self._check_backup_health(again=False)
+        self._check_disk_space(again=False)
         self.after(1500, self._offer_timebooks_printer)
+        self.after(2500, self._offer_setup_checklist)
 
     def refresh_all(self, keep_selection: bool = True) -> None:
         if self.book is None:
@@ -893,6 +912,8 @@ class App(tk.Tk):
             "start_with_windows": self._toggle_start_with_windows,
             "output_folder": self.open_output_folder,
             "company": lambda: self.nb.select(self.company_tab),
+            "clear_old_copies": self.offer_clear_old_copies,
+            "setup_checklist": self.show_setup_checklist,
         }
         action = actions[step.key]
         tab = self._tab_for_lock(step.tab) if step.tab else None
@@ -961,6 +982,127 @@ class App(tk.Tk):
         want = SETTINGS_TEXT if right <= room else SETTINGS_SHORT
         if b.cget("text") != want:
             b.configure(text=want)
+
+    # ----- this PC: free space, the setup checklist and Home's notices (1.10)
+    def _check_disk_space(self, again: bool = True) -> diskspace.Space:
+        """The status bar's "drive almost full" line, checked when a workbook opens, before saves, and every 10
+        minutes. The backup folder's drive is checked too, when it's a different one."""
+        space = diskspace.Space(diskspace.UNKNOWN, 0, 0, "")
+        try:
+            if self.book is not None and self.book.path is not None:
+                portable = paths.is_portable()
+                space = diskspace.check(self.book.path, portable)
+                warn = diskspace.warning(space, portable)
+                bdir = self.settings.backup_dir
+                if not warn and bdir and Path(bdir).is_dir():
+                    bspace = diskspace.check(Path(bdir) / Path(self.book.path).name, False)
+                    if bspace.level in (diskspace.LOW, diskspace.CRITICAL):
+                        warn = diskspace.warning(bspace, False, "backups")
+                if warn and warn != self.v_disk_warn.get().lstrip("\u26a0 "):
+                    log.warning("Low disk space: %s", warn)
+                self.v_disk_warn.set(f"\u26a0 {warn}" if warn else "")
+            else:
+                self.v_disk_warn.set("")
+            if (space.level != self._space.level) and self.book is not None:
+                self._space = space
+                self.home_tab.refresh()
+            self._space = space
+        finally:
+            if again:
+                self.after(10 * 60 * 1000, self._check_disk_space)
+        return space
+
+    def offer_clear_old_copies(self) -> None:
+        """Clear the old copies TimeBooks kept next to the workbook, keeping the newest few: only when asked."""
+        if self.book is None or self.book.path is None:
+            return
+        old = diskspace.old_copies(self.book.path)
+        space = self._check_disk_space(again=False)
+        if not old:
+            messagebox.showinfo("Clear Old Copies", "There are no old copies next to the workbook to clear."
+                                + (f"\n\n{diskspace.warning(space, paths.is_portable())}"
+                                   if space.level in (diskspace.LOW, diskspace.CRITICAL) else ""), parent=self)
+            return
+        if not messagebox.askyesno(
+                "Clear Old Copies", f"TimeBooks keeps copies of the workbook in a folder beside it. "
+                f"{len(old)} older cop{'ies' if len(old) != 1 else 'y'} ({diskspace.fmt_size(diskspace.size_of(old))}) "
+                f"can be removed, keeping the newest {diskspace.KEEP_NEWEST}.\n\nYour backups in the backup folder "
+                "aren't touched. Remove them?", parent=self):
+            return
+        gone = diskspace.remove(old)
+        log.info("Cleared %s old copies next to %s", gone, self.book.path)
+        self._check_disk_space(again=False)
+        self.status(f"Removed {gone} old cop{'ies' if gone != 1 else 'y'}.")
+
+    def setup_facts(self) -> setup_check.Facts:
+        st = self.settings.data
+        c = self.book.company if self.book is not None else Company()
+        printer = st.get("receipt_printer") or ""
+        sales_on = self.book is not None and c.use_sales
+        windows = receipt_printer.available()
+        clock = self.clock
+        return setup_check.Facts(
+            backup_warning=self.backup_warning() if self.book is not None else "",
+            last_backup=st.get("last_backup", ""), sales_on=sales_on, windows=windows,
+            printer_asked=st.get("timebooks_printer", ""),
+            printer_state=self.timebooks_printer_state() if sales_on and windows else "unknown",
+            popup_on=bool(st.get("receipt_popup")), receipt_printer=printer,
+            receipt_printer_port=receipt_watch.printer_port(printer) if sales_on and printer else None,
+            watch_error=self._receipt_watch_error, has_pin=security.has_pin(), has_question=security.has_recovery(),
+            timeclock_on=self.book is not None and c.use_timecards, clock_on=c.clock_enabled,
+            clock_address=f"{clock.host}:{clock.port}" if clock is not None and not clock.stopped else "",
+            starts_with_windows=starts_with_windows() if startup_supported() else None,
+            update_check=bool(st.get("update_check_on_start", True)),
+            company_name=c.company_name if self.book is not None else "",
+            company_address=(c.address1 or c.address2) if self.book is not None else "",
+            payroll_on=self.book is not None and c.use_payroll,
+            bank_filled=bool(c.bank_name and c.routing_number and c.account_number))
+
+    def pc_notices(self) -> list[home.Item]:
+        """Home's Reminders about this PC: the drive almost full, and the receipt pop-up not working (only while
+        Sales is on and unlocked)."""
+        out = []
+        if self.book is not None and self.book.path is not None:
+            warn = diskspace.warning(self._space, paths.is_portable())
+            if warn:
+                out.append(home.pc_notice(warn + " Open to clear old copies.", "disk",
+                                          late=self._space.level == diskspace.CRITICAL))
+        if self.book is not None and self.book.company.use_sales and not self.sales_tab.locked:
+            st = self.settings.data
+            printer = st.get("receipt_printer") or ""
+            windows = receipt_printer.available()
+            problem = setup_check.popup_problem(setup_check.Facts(
+                sales_on=True, windows=windows, printer_asked=st.get("timebooks_printer", ""),
+                printer_state=self.timebooks_printer_state() if windows else "unknown",
+                popup_on=bool(st.get("receipt_popup")), receipt_printer=printer,
+                receipt_printer_port=receipt_watch.printer_port(printer) if printer else None,
+                watch_error=self._receipt_watch_error))
+            if problem:
+                out.append(home.pc_notice(problem, "popup"))
+        return out
+
+    def show_setup_checklist(self) -> None:
+        """Settings > This computer > Setup Checklist…; a Fix… runs the Settings menu's step once it has closed."""
+        step = SetupChecklistDialog(self, self).show()
+        if step is None:
+            return
+        checks = {"autosave": self.v_autosave, "update_on_start": self.v_update_on_start,
+                  "start_with_windows": self.v_start_with_windows}
+        if step.check:   # a tick box that's off: Fix turns it on
+            checks[step.key].set(True)
+        self.run_setup_step(step)
+
+    def _offer_setup_checklist(self) -> None:
+        """Once on a new PC, after its first workbook is open: show the checklist so nothing is left unset."""
+        st = self.settings.data
+        if st.get("setup_checklist_shown") or self.book is None:
+            return
+        if app_busy(self):
+            self.after(5000, self._offer_setup_checklist)
+            return
+        st["setup_checklist_shown"] = True
+        self.settings.save()
+        self.show_setup_checklist()
 
     # ----- the PIN's 20 minutes
     @property
@@ -1311,6 +1453,9 @@ class App(tk.Tk):
             messagebox.showwarning(APP_NAME, self.book.newer_message() + "\n\nTo keep your changes, use File > "
                                    "Save As to save a separate copy.", parent=self)
             return False
+        ask = diskspace.before_save(self._check_disk_space(again=False))
+        if ask and not messagebox.askyesno(APP_NAME, ask, parent=self):
+            return False
         if self.book.changed_on_disk() and not messagebox.askyesno(
                 APP_NAME, f"{self.book.path.name} was changed outside TimeBooks (for example in GridCraft) "
                 "since it was opened here.\n\nSaving replaces those changes with what is shown in TimeBooks. "
@@ -1573,6 +1718,7 @@ class App(tk.Tk):
             self._receipt_watch = None
         self._receipt_jobs = queue.Queue()   # a stopped watcher still holding the old queue can't reach the new one
         self._receipt_pending = 0
+        self._receipt_watch_error = ""
         self._start_inbox()
         printer = self.settings.data.get("receipt_printer") or ""
         if self.settings.data.get("receipt_popup") and printer and receipt_watch.available():
@@ -1610,6 +1756,9 @@ class App(tk.Tk):
                     break
                 if isinstance(item, str):   # the printer can't be watched (any more)
                     self._receipt_watch = None
+                    self._receipt_watch_error = item
+                    if self.book is not None:
+                        self.home_tab.refresh()   # Home says so too (1.10): the 12/5 pop-up was off with no word
                     self.sales_tab.show_receipt_state("", self._inbox is not None)
                     self.status(f"Receipt pop-up: {item} Check Sales > Receipt Pop-up.", error=True)
                 elif self._is_forwarded(item):   # a receipt TimeBooks printed itself: it's asked about from the inbox

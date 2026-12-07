@@ -749,3 +749,52 @@ stored (collect W-9s).
   message, then the printer's port checked (`timebooks_printer_state`) before it counts as set up.
 - No PowerShell anywhere in the printer setup; the old setup script and its quoting helper are gone.
 
+
+## 1.10: Setup checklist ("What's set up on this computer")
+- Settings > This computer > **Setup Checklist…** (`setup_check.py` has the rules, `ui/setup_checklist.py` the
+  window): one row each with ✓, ✗ or ? (Windows couldn't say) and a **Fix…** button for what isn't ✓:
+  backups (the backup warning or the last backup's time), the TimeBooks printer (set up / missing / old folder;
+  Windows and Sales only), the receipt pop-up (on and watching which printer, or what's wrong; Sales only), PIN set,
+  security question set, phone clock-in (on and the address phones use; time clock only), opens when Windows starts
+  (installed or portable app only), checks for updates, and company details (name, address, and bank details when
+  Pay & Checks is on: only whether they're filled in, never the numbers).
+- Fix… closes the checklist and runs the same Settings menu step (a tick box that's off is turned on). The checklist
+  shows no money, pay or tax IDs, so it needs no PIN; a fix that does asks for it (run_unlocked).
+- Shown once by itself on a new PC, after its first workbook is open (setting `setup_checklist_shown`).
+
+## 1.10: Home's to-do items do the job, and can be snoozed
+- Every Home item has a kind and a subject (`home.Item.kind`, `.ref`). Open (or double-click) goes straight to the
+  work, through that tab's PIN lock:
+  - "N expenses to review" → Expenses with Show = Drafts to review (new filter), oldest first, the first one open;
+  - "Pay <vendor> by check" → Pay & Checks > Vendor Checks, Pay Bills for that vendor with all their unpaid bills
+    ticked (untick any the check doesn't pay);
+  - "Reconcile <account> through <date>" → that account's Reconcile window;
+  - "Pay period … not paid yet" → Pay & Checks on that period, calculated;
+  - a repeating expense → the Repeating list with it picked;
+  - estimated tax → Accounts > Money In / Out with kind Estimated tax, memo "<year> Q<n>" and the estimate filled in;
+  - backups → File > Backup; the year-end checklist → its window; this PC's notices → the fix (below).
+- **Snooze…** hides the selected item for 1 day, 1 week, or until a date. Snoozes are kept in the workbook
+  (Company `home_snoozes`, JSON keyed by the item's kind and subject, with what it showed: amount and date). An item
+  comes back when its snooze ends or when it changes (a larger amount, a new due date). The note under the list
+  counts snoozed items, and the late ones among them, with **Show Snoozed** to bring them all back. Items from locked
+  tabs still aren't built at all. A new Company key, not a column: folded into schema 13.
+
+## 1.10: Home warns when the receipt pop-up isn't working
+- While Sales is on and its tab unlocked, Home's Reminders say so (late) when the pop-up can't do its job
+  (`setup_check.popup_problem`): the TimeBooks printer that was set up is gone or saves to an old folder, the
+  receipt printer the pop-up watches is no longer on this PC, or watching its print queue stopped (the watcher's
+  error, also logged). The words say what to do (Settings > Printers > …); Open shows the Setup Checklist. When
+  Windows can't say whether a printer is there, nothing is shown.
+
+## 1.10: Warn before the drive fills up
+- `diskspace.py`. The workbook's drive (and the backup folder's, when it's another one) is checked when a workbook
+  opens, before each save and every 10 minutes (`shutil.disk_usage`).
+- **Low**: under 50 MB free or under 20 saves' worth (the workbook's size × 20), whichever is larger: a red line in
+  the status bar ("The drive D: is almost full (1.8 MB free). Move TimeBooks Portable to a larger drive soon." for a
+  portable copy; an installed copy names the workbook's folder) and a Reminder on Home.
+- **Critical**: under 5 saves' worth. File > Save asks first; an automatic save says so in the status bar if it
+  fails. Saves already go through a temporary file, so a full drive leaves the workbook as last saved (a test fakes
+  "No space left" on the write).
+- **Clear Old Copies…** (Settings > Backups, the status line, or Home's item): removes the copies TimeBooks kept in the
+  "TimeBooks Backups" folder beside the workbook, keeping the newest 3, after asking. The backup folder is never
+  touched; nothing is removed without a yes.
