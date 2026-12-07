@@ -62,5 +62,158 @@ class RecurringStorageTests(unittest.TestCase):
             self.assertEqual(got.expenses[0].recurring_id, "R001")
 
 
+
+def monthly(when_due: str, vendor: str = "Power Co", nxt: date = date(2026, 3, 15), **kw) -> Recurring:
+    return Recurring("R001", vendor, "Utilities", Decimal("140.00"), "Bank transfer", "", "Monthly", nxt, True, 15,
+                     when_due=when_due, account_id="A01", **kw)
+
+
+class WhenDueTests(unittest.TestCase):
+    """1.10: what happens when one comes due."""
+
+    def test_record_adds_an_approved_expense_with_its_account(self) -> None:
+        r = monthly(expenses.RECORD)
+        added = expenses.due_drafts([r], [], date(2026, 3, 20))
+        self.assertEqual(len(added), 1)
+        e = added[0]
+        self.assertEqual((e.status, e.expense_date, e.account_id, e.amount), ("Approved", date(2026, 3, 15), "A01",
+                                                                            Decimal("140.00")))
+        self.assertEqual(r.next_date, date(2026, 4, 15))
+        self.assertIn("recorded Power Co $140.00", expenses.added_message(added))
+
+    def test_check_adds_a_draft(self) -> None:
+        added = expenses.due_drafts([monthly(expenses.CHECK)], [], date(2026, 3, 20))
+        self.assertEqual([e.status for e in added], ["Draft"])
+        self.assertIn("1 draft to check", expenses.added_message(added))
+
+    def test_remind_adds_nothing_and_stays_due_until_paid(self) -> None:
+        r = monthly(expenses.REMIND)
+        self.assertEqual(expenses.due_drafts([r], [], date(2026, 4, 30)), [])
+        self.assertEqual(r.next_date, date(2026, 3, 15))                     # still due: Home shows it late
+        self.assertEqual(expenses.coming_due([r], date(2026, 4, 30)), [r])
+        far = Expense("X0001", date(2026, 3, 26), vendor="power co", amount=Decimal("151.20"))   # 11 days after
+        self.assertEqual(expenses.due_drafts([r], [far], date(2026, 4, 30)), [])
+        self.assertEqual(r.next_date, date(2026, 3, 15))
+        paid = Expense("X0002", date(2026, 3, 10), vendor="Power Co", amount=Decimal("151.20"))   # 5 days early
+        self.assertEqual(expenses.due_drafts([r], [paid], date(2026, 4, 30)), [])
+        self.assertEqual(r.next_date, date(2026, 4, 15))                     # moved on; April isn't paid yet
+
+    def test_old_workbooks_and_unknown_values_check(self) -> None:
+        self.assertEqual(Recurring("R001", "X").when_due, expenses.CHECK)
+        e = Expense("X0001", date(2026, 1, 5), vendor="X", amount=Decimal("1"))
+        self.assertEqual(expenses.recurring_from(e, "Monthly", "R001", "sometimes").when_due, expenses.CHECK)
+
+
+class CatchUpTests(unittest.TestCase):
+    def test_each_missed_period_once_on_its_own_date(self) -> None:
+        r = monthly(expenses.RECORD, nxt=date(2026, 1, 15))
+        added = expenses.due_drafts([r], [], date(2026, 4, 20))
+        self.assertEqual([e.expense_date for e in added], [date(2026, 1, 15), date(2026, 2, 15), date(2026, 3, 15),
+                                                           date(2026, 4, 15)])
+        self.assertEqual(len({e.expense_id for e in added}), 4)
+        self.assertEqual(expenses.due_drafts([r], added, date(2026, 4, 20)), [])
+
+    def test_weekly_and_every_two_weeks(self) -> None:
+        self.assertEqual(expenses.add_period(date(2026, 2, 26), "Weekly"), date(2026, 3, 5))
+        self.assertEqual(expenses.add_period(date(2028, 2, 22), "Every 2 weeks"), date(2028, 3, 7))   # past Feb 29
+        self.assertEqual(expenses.add_period(date(2026, 12, 25), "Weekly"), date(2027, 1, 1))
+        e = Expense("X0001", date(2026, 1, 30), vendor="Cleaner", amount=Decimal("80"))
+        r = expenses.recurring_from(e, "Every 2 weeks", "R001", expenses.RECORD)
+        self.assertEqual(r.next_date, date(2026, 2, 13))
+        added = expenses.due_drafts([r], [e], date(2026, 3, 31))
+        self.assertEqual([x.expense_date for x in added], [date(2026, 2, 13), date(2026, 2, 27), date(2026, 3, 13),
+                                                           date(2026, 3, 27)])   # the anchor day doesn't pull it
+
+    def test_month_ends_keep_their_day(self) -> None:
+        r = monthly(expenses.RECORD, nxt=date(2028, 1, 31))
+        r.day = 31
+        added = expenses.due_drafts([r], [], date(2028, 4, 30))
+        self.assertEqual([e.expense_date for e in added], [date(2028, 1, 31), date(2028, 2, 29), date(2028, 3, 31),
+                                                           date(2028, 4, 30)])
+
+
+class ClosedMonthTests(unittest.TestCase):
+    def test_due_in_a_closed_month_goes_on_the_first_open_day_with_a_note(self) -> None:
+        r = monthly(expenses.RECORD, nxt=date(2026, 3, 15))
+        added = expenses.due_drafts([r], [], date(2026, 4, 20), closed_through=date(2026, 3, 31))
+        self.assertEqual([e.expense_date for e in added], [date(2026, 4, 1), date(2026, 4, 15)])
+        self.assertIn("due 03/15/2026", added[0].memo)
+        self.assertEqual(added[1].memo, "")
+        r.next_date = date(2026, 3, 15)   # asked again (say the next date was put back): never added twice
+        self.assertEqual(expenses.due_drafts([r], added, date(2026, 4, 20), closed_through=date(2026, 3, 31)), [])
+
+    def test_a_closed_year_gets_nothing(self) -> None:
+        r = monthly(expenses.CHECK, nxt=date(2026, 12, 15))
+        self.assertEqual(expenses.due_drafts([r], [], date(2026, 12, 31), closed_through=date(2026, 12, 31)), [])
+
+
+class EditAndDeleteTests(unittest.TestCase):
+    def test_editing_changes_the_future_only(self) -> None:
+        r = monthly(expenses.RECORD, nxt=date(2026, 1, 15))
+        first = expenses.due_drafts([r], [], date(2026, 1, 20))
+        r.amount = Decimal("155.00")
+        later = expenses.due_drafts([r], first, date(2026, 2, 20))
+        self.assertEqual([e.amount for e in first + later], [Decimal("140.00"), Decimal("155.00")])
+
+    def test_delete_keeps_past_expenses_and_never_reuses_the_id(self) -> None:
+        r = monthly(expenses.RECORD, nxt=date(2026, 1, 15))
+        items = [r]
+        past = expenses.due_drafts(items, [], date(2026, 1, 20))
+        self.assertIs(expenses.delete_recurring(items, "R001"), r)
+        self.assertEqual(items, [])
+        self.assertEqual(past[0].recurring_id, "R001")
+        self.assertEqual(expenses.next_recurring_id(items, past), "R002")
+
+    def test_make_a_vendor_repeat_from_their_last_expense(self) -> None:
+        old = Expense("X0001", date(2026, 2, 3), vendor="Landlord", category="Rent (property)",
+                      amount=Decimal("1200"), payment_method="Check", account_id="A02")
+        r = expenses.recurring_for_vendor("Landlord", [old], "R001", date(2026, 5, 1))
+        self.assertEqual((r.category, r.amount, r.payment_method, r.account_id, r.next_date),
+                         ("Rent (property)", Decimal("1200"), "Check", "A02", date(2026, 3, 3)))
+        new = expenses.recurring_for_vendor("New Co", [old], "R002", date(2026, 5, 1))
+        self.assertEqual((new.vendor, new.next_date, new.amount), ("New Co", date(2026, 6, 1), Decimal("0")))
+
+
+class NewColumnsStorageTests(unittest.TestCase):
+    def test_when_due_and_account_round_trip_and_old_sheets_check(self) -> None:
+        import openpyxl
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "b.xlsx"
+            b = TimecardBook.new(Company(year=2026))
+            b.recurring.append(monthly(expenses.REMIND))
+            w = monthly(expenses.RECORD, vendor="Cleaner")
+            w.recurring_id, w.every = "R002", "Every 2 weeks"
+            b.recurring.append(w)
+            b.save(path)
+            got = TimecardBook.load(path).recurring
+            self.assertEqual([(r.when_due, r.account_id, r.every) for r in got],
+                             [("remind", "A01", "Monthly"), ("record", "A01", "Every 2 weeks")])
+            wb = openpyxl.load_workbook(path)   # a Recurring sheet from before 1.10: no WhenDue / AccountID
+            ws = wb["Recurring"]
+            heads = [c.value for c in ws[1]]
+            for name in ("AccountID", "WhenDue"):
+                ws.delete_cols(heads.index(name) + 1)
+            wb.save(path)
+            got = TimecardBook.load(path).recurring
+            self.assertEqual([(r.when_due, r.account_id) for r in got], [("check", ""), ("check", "")])
+
+
+class ListActionTests(unittest.TestCase):
+    def test_restart_starts_from_today_and_skip_moves_one_period(self) -> None:
+        r = monthly(expenses.CHECK, nxt=date(2026, 1, 15))
+        r.active = False
+        expenses.restart(r, date(2026, 5, 20))
+        self.assertEqual((r.active, r.next_date), (True, date(2026, 6, 15)))
+        expenses.skip_next(r)
+        self.assertEqual(r.next_date, date(2026, 7, 15))
+
+    def test_due_day_and_form_checks(self) -> None:
+        self.assertEqual(expenses.due_on_day(date(2026, 2, 10), "Monthly", 31), (date(2026, 2, 28), 31))
+        self.assertEqual(expenses.due_on_day(date(2026, 2, 10), "Weekly", 31), (date(2026, 2, 10), 0))
+        r = monthly(expenses.RECORD)
+        self.assertIsNone(expenses.check_recurring(r))
+        r.vendor = " "
+        self.assertIn("who", expenses.check_recurring(r))
+
 if __name__ == "__main__":
     unittest.main()

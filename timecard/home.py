@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from . import calc, dashboard, esttax, money, taxpack, vendor_payments, yearend
+from . import calc, dashboard, esttax, expenses, money, taxpack, vendor_payments, yearend
 from .calc import ZERO
 
 if TYPE_CHECKING:
@@ -122,11 +122,12 @@ def _coming_due(book: "TimecardBook", today: date, open_areas: set[str]) -> list
     out = []
     ahead = today + timedelta(days=DAYS_AHEAD)
     if co.use_expenses and "expenses" in open_areas:
-        for r in book.recurring:
-            if r.active and r.next_date is not None and r.next_date <= ahead:
-                out.append(Item(f"{r.vendor or r.category or 'Repeating expense'} ({r.every.lower()}), "
-                                f"{calc.fmt_money(r.amount)}", "expenses", _soon(r.next_date, today), r.next_date,
-                                r.amount))
+        for r in expenses.coming_due(book.recurring, ahead):
+            how = {expenses.RECORD: "recorded for you", expenses.CHECK: "added as a draft: check the amount",
+                   expenses.REMIND: "record it when it's paid"}.get(r.when_due, "")
+            out.append(Item(f"{r.vendor or r.category or 'Repeating expense'} ({r.every.lower()}), "
+                            f"{calc.fmt_money(r.amount)}: {how}", "expenses", _soon(r.next_date, today),
+                            r.next_date, r.amount))
     if co.use_vendors and "vendors" in open_areas:
         for v in sorted(book.vendors.values(), key=lambda v: v.name.lower()):
             bills = vendor_payments.unpaid_bills(book, v)

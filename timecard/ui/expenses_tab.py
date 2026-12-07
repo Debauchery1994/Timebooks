@@ -2,6 +2,7 @@
 scanned, picked up from the scanner's folder or imported, read automatically, and approved on a review screen."""
 from __future__ import annotations
 
+import dataclasses
 import queue
 import re
 import tkinter as tk
@@ -15,8 +16,11 @@ from ..calc import ZERO
 from .. import expenses, phone_upload, receipts_ocr, scanning
 from .. import money
 from .. import vendor_payments as vp
-from ..models import Expense, Trip
-from .common import MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, log, open_file, parse_date, parse_money, style_tree
+from ..models import Expense, Recurring, Trip
+from .common import (
+    MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, fmt_money, log, open_file, parse_date, parse_money, scaled,
+    style_tree,
+)
 from .bank_dialog import BankImportDialog
 from .pin import PinLockable
 
@@ -97,7 +101,7 @@ class ExpenseDialog(ModalDialog):
         linked = next((r for r in self.book.recurring if r.recurring_id == e.recurring_id), None)
         self.w["repeats"].set(linked.every if linked else "No")
         if linked is not None:
-            self.w["repeats"].configure(state="disabled")   # change it under Recurring…
+            self.w["repeats"].configure(state="disabled")   # change it under Repeating…
         row(9, "Repeats", self.w["repeats"])
         rf = ttk.Frame(f)
         shown = Path(self.receipt_source or e.receipt_file).name if (self.receipt_source or e.receipt_file) else ""
@@ -512,63 +516,226 @@ class MileageDialog(ModalDialog):
         return True
 
 
-class RecurringDialog(ModalDialog):
-    """The recurring expenses: stop or restart one, or skip its next time."""
+class RecurringEditDialog(ModalDialog):
+    """Add or change one repeating expense (1.10). result = the Recurring as typed; the list puts it in. Changing one
+    changes only what's added from now on (expenses.due_drafts never touches past ones)."""
 
-    def __init__(self, master, book):
-        self.book = book
-        super().__init__(master, "Recurring Expenses")
+    def __init__(self, master, book, rec: Recurring, title: str):
+        self.book, self.r = book, rec
+        super().__init__(master, title)
 
     def body(self, f):
-        cols = (("vendor", "Vendor", 200), ("amount", "Amount", 90), ("every", "Repeats", 90),
-                ("next", "Next due", 100), ("state", "", 80))
-        self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=10)
-        for c, h, w in cols:
+        r = self.r
+        self.w: dict = {}
+        # a frame that scrolls when the form is taller than the screen (large text on a laptop), so OK stays reachable
+        sf = ScrollFrame(f, fit_width=True)
+        sf.pack(fill="both", expand=True)
+        g = sf.inner
+
+        def row(i, label, widget):
+            ttk.Label(g, text=label).grid(row=i, column=0, sticky="w", pady=3, padx=(0, 10))
+            widget.grid(row=i, column=1, sticky="ew", pady=3)
+            return widget
+
+        self.w["vendor"] = row(0, "Paid to", ttk.Combobox(g, values=expenses.vendors(self.book.expenses), width=34))
+        self.w["vendor"].set(r.vendor)
+        self.w["category"] = row(1, "Category", ttk.Combobox(g, values=self.book.categories, width=26))
+        self.w["category"].set(r.category)
+        self.w["amount"] = row(2, "Amount", ttk.Entry(g, width=14))
+        self.w["amount"].insert(0, f"{r.amount:.2f}" if r.amount else "")
+        self.w["method"] = row(3, "Paid by", ttk.Combobox(g, values=list(expenses.PAYMENT_METHODS), state="readonly",
+                                                         width=16))
+        self.w["method"].set(r.payment_method if r.payment_method in expenses.PAYMENT_METHODS else "Other")
+        accts = sorted((a for a in self.book.accounts.values() if a.active or a.account_id == r.account_id),
+                       key=lambda a: a.name.lower())
+        self.accounts = [("", "(not said)")] + [(a.account_id, a.name + (f" \u00b7\u00b7{a.last4}" if a.last4 else ""))
+                                               for a in accts]
+        self.w["account"] = row(4, "Paid from", ttk.Combobox(g, values=[n for _i, n in self.accounts],
+                                                             state="readonly", width=24))
+        self.w["account"].current(next((i for i, (aid, _n) in enumerate(self.accounts) if aid == r.account_id), 0))
+        self.w["memo"] = row(5, "Memo", ttk.Entry(g, width=36))
+        self.w["memo"].insert(0, r.memo)
+        self.w["every"] = row(6, "Repeats", ttk.Combobox(g, values=list(expenses.REPEATS), state="readonly",
+                                                        width=16))
+        self.w["every"].set(r.every if r.every in expenses.REPEATS else "Monthly")
+        self.w["next"] = row(7, "Next due", ttk.Entry(g, width=14))
+        self.w["next"].insert(0, r.next_date.isoformat() if r.next_date else "")
+        self.w["day"] = row(8, "Day of the month", ttk.Entry(g, width=6))
+        self.w["day"].insert(0, str(r.day or (r.next_date.day if r.next_date else "")))
+        ttk.Label(g, text="For monthly, quarterly and yearly ones. 31 means the last day of shorter months.",
+                  style="Muted.TLabel", wraplength=scaled(380)).grid(row=9, column=1, sticky="w")
+        ttk.Label(g, text="When it comes due").grid(row=10, column=0, sticky="nw", pady=(10, 3), padx=(0, 10))
+        wf = ttk.Frame(g)
+        wf.grid(row=10, column=1, sticky="w", pady=(10, 3))
+        self.v_when = tk.StringVar(value=r.when_due if r.when_due in expenses.WHEN_DUE else expenses.CHECK)
+        for key, words in expenses.WHEN_DUE.items():
+            ttk.Radiobutton(wf, text=words, value=key, variable=self.v_when).pack(anchor="w")
+        ttk.Label(g, text="Changes here apply from the next time it comes due. Expenses already added stay as they "
+                  "are.", style="Muted.TLabel", wraplength=scaled(380)).grid(row=11, column=0, columnspan=2,
+                                                                            sticky="w", pady=(8, 0))
+        g.update_idletasks()
+        sf.canvas.configure(height=min(g.winfo_reqheight(), max(self.winfo_screenheight() - scaled(220), 200)))
+        return self.w["vendor"]
+
+    def apply(self) -> bool:
+        try:
+            amount = parse_money(self.w["amount"].get())
+        except ValueError:
+            messagebox.showerror(self.title(), "The amount isn't a number.", parent=self)
+            return False
+        try:
+            nxt = parse_date(self.w["next"].get())
+        except ValueError:
+            messagebox.showerror(self.title(), "Type the date it's next due (for example 03/15/2026).", parent=self)
+            return False
+        every = self.w["every"].get()
+        day_text = self.w["day"].get().strip()
+        if day_text and not day_text.isdigit():
+            messagebox.showerror(self.title(), "The day of the month is a number from 1 to 31.", parent=self)
+            return False
+        nxt, day = expenses.due_on_day(nxt, every, int(day_text) if day_text else nxt.day)
+        rec = dataclasses.replace(
+            self.r, vendor=self.w["vendor"].get().strip(), category=self.w["category"].get().strip(),
+            amount=amount, payment_method=self.w["method"].get(), memo=self.w["memo"].get().strip(), every=every,
+            next_date=nxt, day=day, when_due=self.v_when.get(),
+            account_id=self.accounts[max(self.w["account"].current(), 0)][0])
+        err = expenses.check_recurring(rec)
+        if err:
+            messagebox.showerror(self.title(), err, parent=self)
+            return False
+        self.result = rec
+        return True
+
+
+class RecurringDialog(ModalDialog):
+    """Expenses > Repeating… (rebuilt in 1.10): add, change, stop or restart, skip the next one, or delete."""
+
+    COLS = (("vendor", "Paid to", 170), ("category", "Category", 130), ("amount", "Amount", 90),
+            ("paid", "How it's paid", 150), ("every", "Repeats", 100), ("next", "Next due", 95),
+            ("when", "When it comes due", 150), ("state", "", 70))
+    WHEN_SHORT = {expenses.RECORD: "Recorded for me", expenses.CHECK: "Added to check",
+                  expenses.REMIND: "Reminder only"}
+
+    def __init__(self, master, book, start_with: Recurring | None = None):
+        self.book = book
+        self.changed = False
+        self.start_with = start_with   # "Make this repeat…" on a vendor: open the form filled in for a new one
+        super().__init__(master, "Repeating Expenses")
+
+    def body(self, f):
+        self.tree = ttk.Treeview(f, columns=[c[0] for c in self.COLS], show="headings", height=10)
+        for c, h, w in self.COLS:
             self.tree.heading(c, text=h)
-            self.tree.column(c, width=w, anchor="e" if c == "amount" else "w")
+            self.tree.column(c, width=scaled(w), anchor="e" if c == "amount" else "w")
         style_tree(self.tree)
         self.tree.pack(fill="both", expand=True)
-        b = ttk.Frame(f, padding=(0, 8, 0, 0))
-        b.pack(fill="x")
-        ttk.Button(b, text="Stop / Restart", command=self.toggle).pack(side="left")
-        ttk.Button(b, text="Skip next time", command=self.skip).pack(side="left", padx=6)
-        ttk.Label(f, text="To make an expense repeat, add or edit it and choose Repeats. Each time one comes due it "
-                  "is added as a draft for you to approve.", style="Muted.TLabel", wraplength=520).pack(anchor="w",
-                                                                                                pady=(8, 0))
+        self.tree.bind("<Double-1>", lambda e: self.edit())
+        bar = FlowFrame(f, gap=8)
+        bar.pack(fill="x", pady=(8, 0))
+        g = bar.group()
+        for text, cmd in (("Add\u2026", self.add), ("Edit\u2026", self.edit), ("Stop / Restart", self.toggle),
+                          ("Skip Next", self.skip), ("Delete", self.delete)):
+            ttk.Button(g, text=text, command=cmd).pack(side="left", padx=(0, 6))
+        ttk.Label(f, text="Each one is recorded for you, added as a draft for you to check, or only listed on Home "
+                  "until it's paid, as you choose when you add or edit it. To make an expense repeat you can also "
+                  "choose Repeats on the expense, or Make This Repeat on a vendor.", style="Muted.TLabel",
+                  wraplength=scaled(620)).pack(anchor="w", pady=(8, 0))
         self.fill()
+        if self.start_with is not None:
+            self.after_idle(lambda: self.add(self.start_with))
         return self.tree
+
+    def buttons(self, frame) -> None:
+        ttk.Button(frame, text="Close", style="Accent.TButton", command=self.ok).pack(side="right")
+
+    def _paid(self, r: Recurring) -> str:
+        acct = self.book.accounts.get(r.account_id) if r.account_id else None
+        return f"{r.payment_method}, {acct.name}" if acct is not None else r.payment_method
 
     def fill(self) -> None:
         keep = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
-        for r in self.book.recurring:
+        for r in sorted(self.book.recurring, key=lambda r: (not r.active, r.vendor.lower())):
             nxt = f"{r.next_date:%m/%d/%Y}" if r.next_date and r.active else ""
-            self.tree.insert("", "end", iid=r.recurring_id, values=(r.vendor, fmt_money(r.amount), r.every, nxt,
-                                                                    "" if r.active else "Stopped"))
+            self.tree.insert("", "end", iid=r.recurring_id, values=(
+                r.vendor, r.category, fmt_money(r.amount), self._paid(r), r.every, nxt,
+                self.WHEN_SHORT.get(r.when_due, ""), "" if r.active else "Stopped"))
         if keep and self.tree.exists(keep[0]):
             self.tree.selection_set(keep[0])
 
-    def _sel(self):
+    def _sel(self) -> Recurring | None:
         sel = self.tree.selection()
-        return next((r for r in self.book.recurring if sel and r.recurring_id == sel[0]), None)
+        r = next((r for r in self.book.recurring if sel and r.recurring_id == sel[0]), None)
+        if r is None:
+            messagebox.showinfo(self.title(), "Pick one in the list first.", parent=self)
+        return r
+
+    def _done(self, r: Recurring) -> None:
+        self.changed = True
+        self.fill()
+        if self.tree.exists(r.recurring_id):
+            self.tree.selection_set(r.recurring_id)
+            self.tree.see(r.recurring_id)
+
+    def add(self, start: Recurring | None = None) -> None:
+        rid = expenses.next_recurring_id(self.book.recurring, self.book.expenses)
+        today = date.today()
+        blank = start or Recurring(recurring_id=rid, vendor="", next_date=expenses.add_period(today, "Monthly"),
+                                   day=today.day)
+        blank = dataclasses.replace(blank, recurring_id=rid)
+        rec = RecurringEditDialog(self, self.book, blank, "Add Repeating Expense").show()
+        if rec is not None:
+            self.book.recurring.append(rec)
+            self._category_known(rec.category)
+            self._done(rec)
+
+    def edit(self) -> None:
+        r = self._sel()
+        if r is None:
+            return
+        rec = RecurringEditDialog(self, self.book, r, "Edit Repeating Expense").show()
+        if rec is not None:
+            self.book.recurring[self.book.recurring.index(r)] = rec
+            self._category_known(rec.category)
+            self._done(rec)
+
+    def _category_known(self, cat: str) -> None:
+        if cat and cat not in self.book.categories:
+            self.book.categories.append(cat)
 
     def toggle(self) -> None:
         r = self._sel()
-        if r is not None:
-            r.active = not r.active
-            if r.active and (r.next_date is None or r.next_date < date.today()):
-                # restarting: the next one is due from today on, not every missed period
-                while r.next_date is None or r.next_date < date.today():
-                    r.next_date = expenses.add_period(r.next_date or date.today(), r.every, r.day or None)
-            self.fill()
+        if r is None:
+            return
+        if r.active:
+            r.active = False
+        else:
+            expenses.restart(r, date.today())
+        self._done(r)
 
     def skip(self) -> None:
         r = self._sel()
-        if r is not None and r.active and r.next_date:
-            r.next_date = expenses.add_period(r.next_date, r.every, r.day or None)
-            self.fill()
+        if r is None:
+            return
+        if not r.active or r.next_date is None:
+            messagebox.showinfo(self.title(), "It's stopped, so there's nothing to skip.", parent=self)
+            return
+        expenses.skip_next(r)
+        self._done(r)
+
+    def delete(self) -> None:
+        r = self._sel()
+        if r is None:
+            return
+        if not messagebox.askyesno(self.title(), f"Delete the repeating expense for {r.vendor}?\n\nExpenses it "
+                                   "already added stay as they are. Nothing more is added for it.", parent=self):
+            return
+        expenses.delete_recurring(self.book.recurring, r.recurring_id)
+        self.changed = True
+        self.fill()
 
     def apply(self) -> bool:
+        self.result = self.changed
         return True
 
 
@@ -686,7 +853,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
                           ("Delete", self.delete)):
             ttk.Button(g, text=text, command=cmd).pack(side="left", padx=(0, 6))
         g = bar.group()
-        for text, cmd in (("Bank Statement…", self.import_bank), ("Recurring…", self.manage_recurring),
+        for text, cmd in (("Bank Statement…", self.import_bank), ("Repeating…", self.manage_recurring),
                           ("Mileage…", self.open_mileage), ("Accounts…", self.open_accounts)):
             ttk.Button(g, text=text, command=cmd).pack(side="left", padx=(0, 6))
 
@@ -813,7 +980,8 @@ class ExpensesTab(PinLockable, ttk.Frame):
                 self.book.categories.append(cat)
         repeats = dlg.repeats   # read in apply(): the form's widgets are gone once it closes
         if repeats in expenses.REPEATS and not result.recurring_id:
-            rec = expenses.recurring_from(result, repeats, expenses.next_recurring_id(self.book.recurring))
+            rec = expenses.recurring_from(result, repeats,
+                                          expenses.next_recurring_id(self.book.recurring, self.book.expenses))
             self.book.recurring.append(rec)
             result.recurring_id = rec.recurring_id
         if new:
@@ -1003,19 +1171,23 @@ class ExpensesTab(PinLockable, ttk.Frame):
 
     # ----- recurring expenses
     def add_due_recurring(self) -> int:
-        """Add a Draft for each recurring expense that has come due (also when the workbook is opened)."""
+        """Add the repeating expenses that have come due (also when the workbook is opened): recorded, or as drafts
+        to check, as each one is set (expenses.due_drafts)."""
         if self.book is None or not self.book.company.use_expenses or not self.book.recurring:
             return 0
         # never past the workbook's year: opening last year's workbook must not fill it with this year's bills
         until = min(date.today(), date(self.book.company.year, 12, 31))
-        drafts = expenses.due_drafts(self.book.recurring, self.book.expenses, until)
-        if drafts:
-            self.book.expenses.extend(drafts)
+        before = [(r.recurring_id, r.next_date) for r in self.book.recurring]
+        added = expenses.due_drafts(self.book.recurring, self.book.expenses, until, money.closed_through(self.book))
+        moved = before != [(r.recurring_id, r.next_date) for r in self.book.recurring]
+        if added:
+            self.book.expenses.extend(added)
+        if added or moved:   # a "remind me" bill that was paid moves on with nothing added: save that too
             self.app.mark_dirty()
             self.refresh()
-            self.app.status(f"{len(drafts)} recurring expense{'s' if len(drafts) != 1 else ''} came due and "
-                            f"{'were' if len(drafts) != 1 else 'was'} added as drafts on the Expenses tab.")
-        return len(drafts)
+        if added:
+            self.app.status(expenses.added_message(added))
+        return len(added)
 
     def import_bank(self) -> None:
         if self.book is None or self.locked:
@@ -1044,12 +1216,17 @@ class ExpensesTab(PinLockable, ttk.Frame):
             return
         MileageDialog(self, self.book, self.app).show()
 
-    def manage_recurring(self) -> None:
+    def manage_recurring(self, start_with: Recurring | None = None) -> None:
+        """Expenses > Repeating… (and Settings > Repeating Expenses…, Vendors > Make This Repeat…)."""
         if self.book is None or self.locked:
             return
-        RecurringDialog(self, self.book).show()
-        self.app.mark_dirty()
-        self.reload()
+        dlg = RecurringDialog(self, self.book, start_with)
+        dlg.show()
+        if dlg.changed:   # the list changes as you go; Close (or the window's X) keeps it
+            self.app.mark_dirty()
+            self.add_due_recurring()   # one added or changed may be due today already
+            self.reload()
+            self.app.status(f"Repeating expenses saved.{self.app.save_hint()}")
 
     def view_receipt(self) -> None:
         e = self._selected() if not self.locked else None

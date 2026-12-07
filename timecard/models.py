@@ -428,17 +428,20 @@ class Trip:
 
 @dataclass
 class Recurring:
-    """An expense that repeats (rent, phone, software). Each time it comes due a Draft expense is added for it."""
+    """An expense that repeats (rent, phone, software). What happens when it comes due is `when_due` (1.10): recorded
+    as an approved expense, added as a Draft to check, or only a reminder on Home. See expenses.due_drafts."""
     recurring_id: str
     vendor: str
     category: str = ""
     amount: Decimal = ZERO
     payment_method: str = "Card"
     memo: str = ""
-    every: str = "Monthly"             # Monthly | Quarterly | Yearly
-    next_date: date | None = None      # when the next Draft is due
+    every: str = "Monthly"             # Weekly | Every 2 weeks | Monthly | Quarterly | Yearly
+    next_date: date | None = None      # when it's next due
     active: bool = True
     day: int = 0                       # day of the month it's due (31 = last day of short months); 0 = next_date's
+    when_due: str = "check"            # record | check | remind (1.10; "check" is how every one worked before)
+    account_id: str = ""               # which bank account / card pays it (Accounts), "" = not said (1.10)
 
 
 @dataclass

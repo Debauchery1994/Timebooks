@@ -402,6 +402,7 @@ stored (collect W-9s).
   Nothing is approved without a person. Fully offline; no online AI reading.
 
 ## Recurring expenses (1.3.0)
+- Rebuilt in 1.10 ("1.10: Repeating expenses, rebuilt" below); what follows is how it started.
 - Choosing **Repeats** (Monthly / Quarterly / Yearly) on an expense makes a `Recurring` entry (sheet `Recurring`:
   `RecurringID | Vendor | Category | Amount | PaymentMethod | Memo | Every | NextDate | Active | Day`) due one period
   later on the same day of the month (`Day`; the 31st falls back to the last day of shorter months).
@@ -698,3 +699,33 @@ stored (collect W-9s).
 - Back Up Now saves first, so the backup has what's on the screen.
 - At 200% text in a 1366x728 window, when the top bar has no room for the words, the button shows just ⚙; pointing at
   it or tabbing to it names it in the status bar.
+
+## 1.10: Repeating expenses, rebuilt
+- **Expenses > Repeating…** (also Settings > Repeating Expenses… and Vendors > Make This Repeat…) lists each one:
+  paid to, category, amount, how it's paid (and from which account), how often, next due, when it comes due, and
+  Stopped. Buttons: **Add…**, **Edit…** (or double-click), **Stop / Restart** (restarting starts from today, not every
+  missed period), **Skip Next**, **Delete** (asks; expenses it added stay). Close keeps the changes.
+- The form has the expense's own fields (paid to, category, amount, paid by, paid from, memo) plus **Repeats**
+  (Weekly, Every 2 weeks, Monthly, Quarterly, Yearly), **Next due**, **Day of the month** (monthly / quarterly / yearly;
+  31 = the last day of shorter months; `expenses.due_on_day`) and **When it comes due**:
+  - **Record it for me** (`record`, autopay or a fixed bill): on its date it's added as an approved expense, with the
+    account it's paid from; the status bar says what was recorded.
+  - **Add it for me to check** (`check`, a bill that changes): added as a Draft, as every repeat was before 1.10;
+    Home says "check the amount".
+  - **Remind me only** (`remind`, paid by check): nothing is added. Home lists it under Coming due (late once past)
+    until an expense for that vendor is recorded within 10 days either side of the due date
+    (`expenses.paid_near`), then it moves to its next date.
+- `expenses.due_drafts` is the one rule for what comes due and how it's added; Home's Coming due uses
+  `expenses.coming_due`. Each period is added at most once, dated its own due date, also when catching up after the
+  workbook wasn't opened for a while. Weekly ones step 7 or 14 days from the last due date; monthly ones keep their day.
+- **Closed months**: nothing is ever added to a closed month. One due on or before `closed_through` is added on the
+  first open day after it, with "(due MM/DD/YYYY; that month was closed)" in its memo. If the whole year is closed it
+  isn't added (the owner closed the year as final).
+- Editing changes the future only: expenses already added are never touched. A deleted one's ID is never reused
+  (`next_recurring_id` also looks at the IDs past expenses carry).
+- **Make this repeat**: Repeats on an expense's form (as before; added as "check"); Make This Repeat… on a vendor
+  opens the form filled in from the vendor's last expense (category, amount, paid by, paid from), due a month after
+  it, or a month from today with the vendor's default category when there's none. It asks for the Expenses PIN when
+  that tab is locked.
+- Schema 13: the `Recurring` sheet gets `WhenDue | AccountID`. A blank or unknown WhenDue reads as `check`, so
+  older workbooks behave as before; an older copy of TimeBooks won't save a schema-13 workbook.

@@ -101,6 +101,7 @@ class ItemTests(unittest.TestCase):
         self.assertEqual((due["Landlord"].level, due["Landlord"].when), (home.SOON, date(2026, 12, 15)))
         self.assertNotIn("Insurer", due)                                    # more than 30 days off
         self.assertNotIn("Old", due)                                        # not active
+        self.assertIn("check the amount", due["Landlord"].text)            # how it comes due (1.10)
         bill = due["Pay Ace Glass by check"]
         self.assertEqual((bill.amount, bill.level), (D("700"), home.LATE))  # the oldest bill is over 30 days old
         self.assertIn("2 bills", bill.text)

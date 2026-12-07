@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..calc import ZERO
-from .. import money
+from .. import expenses, money
 from .. import vendor_payments as vp
 from .. import vendors
 from ..models import Account, Vendor
@@ -351,6 +351,9 @@ class VendorsTab(PinLockable, ttk.Frame):
         r += 1
         ttk.Button(form, text="No longer used / Use again", command=self.toggle_active).grid(
             row=r, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        r += 1
+        ttk.Button(form, text="Make This Repeat\u2026", command=self.make_repeat).grid(
+            row=r, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
     def _on_select(self, _e=None) -> None:
         v = self.book.vendors.get((self.tree.selection() or [""])[0]) if self.book else None
@@ -362,6 +365,22 @@ class VendorsTab(PinLockable, ttk.Frame):
             self.v[key].set(val)
         self.v_1099.set(v.is_1099)
         self.v_w9.set(v.w9_on_file)
+
+    def make_repeat(self) -> None:
+        """A repeating expense for the picked vendor, filled in from their last expense (1.10). It's kept on the
+        Expenses tab's Repeating list, so it asks for that tab's PIN when Expenses is locked."""
+        v = self.book.vendors.get(self.selected or "") if self.book and not self.locked else None
+        if v is None:
+            messagebox.showinfo("Vendors", "Pick a vendor in the list first.", parent=self)
+            return
+        if not self.book.company.use_expenses:
+            messagebox.showinfo("Vendors", "Repeating expenses are on the Expenses tab. Turn Expenses on in Company "
+                                "Settings > Features first.", parent=self)
+            return
+        exp = self.app.expenses_tab
+        rec = expenses.recurring_for_vendor(v.name, self.book.expenses, "", date.today())
+        rec.category = rec.category or v.default_category
+        self.app.run_unlocked(exp, lambda: exp.manage_recurring(start_with=rec), "Repeating Expenses")
 
     def clear_form(self) -> None:
         self.selected = None

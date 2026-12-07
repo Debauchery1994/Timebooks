@@ -81,7 +81,7 @@ ASSET_HEADERS = ["AssetID", "Name", "Kind", "Bought", "InService", "Cost", "Vend
                  "BusinessPct", "Depreciation", "Value", "ValueDate", "ExpenseID", "ReceiptFile", "Gone", "GoneHow",
                  "SoldFor", "Notes"]
 RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMethod", "Memo", "Every", "NextDate",
-                     "Active", "Day"]
+                     "Active", "Day", "WhenDue", "AccountID"]
 
 # Workbook layout version, written to the Company sheet as `schema_version` (with the `app_version` that saved it).
 # Bump it whenever a sheet or column is added, so an older copy of the app that opens a newer workbook won't save it
@@ -103,7 +103,9 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #  11 = 1.9: AccountEntries kind "Estimated tax"; est_tax_* settings (filing status, other income, withholding,
 #       deductions, credits, last year's tax, 110%)
 #  12 = 1.9: Assets sheet; use_assets / lock_assets settings
-SCHEMA_VERSION = 12
+#  13 = 1.10: Recurring WhenDue / AccountID and the Weekly / Every 2 weeks repeats (an older copy would add a
+#       "record it for me" bill as a draft, and read a weekly one as monthly)
+SCHEMA_VERSION = 13
 META_KEYS = ("schema_version", "app_version")
 
 # Hours WORKED (column I): 0 for PTO/Holiday/Sick/Closed (L); the typed salary hours (K) when set; else the three
@@ -671,12 +673,15 @@ class TimecardBook:
         if not rec_id or not vendor:
             return None
         every = _text(r.get("every")).capitalize()
+        when_due = _text(r.get("whendue")).lower()
         return Recurring(recurring_id=rec_id, vendor=vendor, category=_text(r.get("category")),
                          amount=calc.money(_to_decimal(r.get("amount"))),
                          payment_method=_text(r.get("paymentmethod")) or "Other", memo=_text(r.get("memo")),
                          every=every if every in expenses_mod.REPEATS else "Monthly",
                          next_date=_to_date(r.get("nextdate")), active=_to_bool(r.get("active"), True),
-                         day=min(max(_to_int(r.get("day"), 0), 0), 31))
+                         day=min(max(_to_int(r.get("day"), 0), 0), 31),
+                         when_due=when_due if when_due in expenses_mod.WHEN_DUE else expenses_mod.CHECK,
+                         account_id=_text(r.get("accountid")))
 
     @staticmethod
     def _read_payroll(r: dict[str, Any]) -> PayrollRecord | None:
@@ -991,10 +996,10 @@ class TimecardBook:
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 9: "$0.000", 10: FMT_MONEY})
 
     def _write_recurring(self, ws: Worksheet) -> None:
-        _write_header(ws, RECURRING_HEADERS, [10, 24, 20, 12, 14, 30, 11, 12, 8, 6])
+        _write_header(ws, RECURRING_HEADERS, [10, 24, 20, 12, 14, 30, 14, 12, 8, 6, 10, 10])
         for r in self.recurring:
             ws.append([r.recurring_id, r.vendor, r.category, float(r.amount), r.payment_method, r.memo, r.every,
-                       r.next_date, "Yes" if r.active else "No", r.day or None])
+                       r.next_date, "Yes" if r.active else "No", r.day or None, r.when_due, r.account_id])
             _fmt_row(ws, ws.max_row, {4: FMT_MONEY, 8: FMT_DATE})
 
     def _write_categories(self, ws: Worksheet) -> None:
