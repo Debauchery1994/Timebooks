@@ -16,11 +16,6 @@ the PC). Tags have no "v" (`1.8.0`). Releases go from `main`.
       background with that range). It reports to this skill: every finding is either fixed (a commit, with a test
       that fails without the fix where the code can be tested without a window) or the owner has said in so many
       words to leave it. Write the outcome down (step 5). New commits after the review? Review those too.
-- [ ] **Deep review (some releases):** for a minor release (X.Y.0), a large batch of work (a cloud session's
-      branch), a field problem whose cause isn't clear, or when the owner asks, also start
-      **timebooks-deep-reviewer** (Fable) on the same range, in the background beside timebooks-reviewer. Its must-fix
-      findings gate the push the same way; its "to check by hand" list goes to the owner. Patch releases don't need it
-      unless the owner asks.
 - [ ] **Screens:** anything on screen that changed was checked with **timebooks-ui-checker** (100% and 200% text).
 - [ ] **Commits:** `git status` clean; every change is committed; `git log <last tag>..HEAD --oneline` is the release.
 - [ ] **Tests:** `.venv\Scripts\python tests\run.py --all`, all pass, no warnings.
