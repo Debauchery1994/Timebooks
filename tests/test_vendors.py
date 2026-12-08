@@ -193,5 +193,41 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(got.expenses[0].account_id, "A01")
 
 
+
+class RemembersPaymentTests(unittest.TestCase):
+    """1.10: a vendor remembers how it was paid, and a new expense for it starts that way."""
+
+    def test_remember_and_defaults(self):
+        from timecard import vendors as vmod
+        from timecard.models import Account, Company, Expense, Vendor
+        from timecard.storage import TimecardBook
+        b = TimecardBook.new(Company(year=2026))
+        b.accounts["A1"] = Account("A1", "Checking")
+        b.vendors["V0001"] = Vendor("V0001", "Ace Glass", default_category="Supplies")
+        self.assertEqual(vmod.payment_defaults(b, "ace glass"), ("Supplies", "", ""))
+        e = Expense("X0001", date(2026, 3, 1), "Ace Glass", "Repairs & maintenance", Decimal("40"),
+                    payment_method="Bank transfer", account_id="A1")
+        self.assertIs(vmod.remember_payment(b, e), b.vendors["V0001"])
+        self.assertEqual(vmod.payment_defaults(b, "ACE GLASS"), ("Supplies", "Bank transfer", "A1"))
+        draft = Expense("X0002", date(2026, 3, 2), "Ace Glass", amount=Decimal("1"), payment_method="Cash",
+                        status="Draft")
+        vmod.remember_payment(b, draft)                                   # drafts aren't checked yet: not remembered
+        self.assertEqual(b.vendors["V0001"].last_method, "Bank transfer")
+        del b.accounts["A1"]                                              # an account that's gone isn't offered
+        self.assertEqual(vmod.payment_defaults(b, "Ace Glass")[2], "")
+        self.assertEqual(vmod.payment_defaults(b, "Nobody"), ("", "", ""))
+
+    def test_round_trip(self):
+        import tempfile
+        from pathlib import Path as P
+        from timecard.models import Company, Vendor
+        from timecard.storage import TimecardBook
+        with tempfile.TemporaryDirectory() as d:
+            b = TimecardBook.new(Company(year=2026))
+            b.vendors["V0001"] = Vendor("V0001", "Ace", last_method="Check", last_account_id="A2")
+            b.save(P(d) / "b.xlsx")
+            v = TimecardBook.load(P(d) / "b.xlsx").vendors["V0001"]
+            self.assertEqual((v.last_method, v.last_account_id), ("Check", "A2"))
+
 if __name__ == "__main__":
     unittest.main()

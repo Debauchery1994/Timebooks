@@ -343,6 +343,16 @@ class VendorsTab(PinLockable, ttk.Frame):
         ttk.Label(form, text="Default category").grid(row=r, column=0, sticky="w", pady=2)
         self.cb_cat = ttk.Combobox(form, textvariable=self.v["cat"], width=28)
         self.cb_cat.grid(row=r, column=1, sticky="w", pady=2)
+        # how they're usually paid (1.10): remembered from the last expense, and a new one starts with it
+        r += 1
+        ttk.Label(form, text="Usually paid by").grid(row=r, column=0, sticky="w", pady=2)
+        self.cb_method = ttk.Combobox(form, values=[""] + list(expenses.PAYMENT_METHODS), state="readonly", width=16)
+        self.cb_method.grid(row=r, column=1, sticky="w", pady=2)
+        r += 1
+        ttk.Label(form, text="Usually paid from").grid(row=r, column=0, sticky="w", pady=2)
+        self.cb_paid_from = ttk.Combobox(form, state="readonly", width=28)
+        self.cb_paid_from.grid(row=r, column=1, sticky="w", pady=2)
+        self.paid_from: list[tuple[str, str]] = [("", "(not said)")]
         r += 1
         ttk.Checkbutton(form, text="Send a 1099 (services)", variable=self.v_1099).grid(row=r, column=1, sticky="w")
         r += 1
@@ -368,6 +378,8 @@ class VendorsTab(PinLockable, ttk.Frame):
         for key, val in (("name", v.name), ("address1", v.address1), ("address2", v.address2), ("phone", v.phone),
                          ("email", v.email), ("cat", v.default_category), ("notes", v.notes)):
             self.v[key].set(val)
+        self._fill_paid_from(v.last_account_id)
+        self.cb_method.set(v.last_method if v.last_method in expenses.PAYMENT_METHODS else "")
         self.v_1099.set(v.is_1099)
         self.v_w9.set(v.w9_on_file)
 
@@ -387,8 +399,18 @@ class VendorsTab(PinLockable, ttk.Frame):
         rec.category = rec.category or v.default_category
         self.app.run_unlocked(exp, lambda: exp.manage_recurring(start_with=rec), "Repeating Expenses")
 
+    def _fill_paid_from(self, account_id: str) -> None:
+        accts = sorted((a for a in self.book.accounts.values() if a.active or a.account_id == account_id),
+                       key=lambda a: a.name.lower()) if self.book else []
+        self.paid_from = [("", "(not said)")] + [(a.account_id, a.name) for a in accts]
+        self.cb_paid_from["values"] = [n for _i, n in self.paid_from]
+        ids = [i for i, _n in self.paid_from]
+        self.cb_paid_from.current(ids.index(account_id) if account_id in ids else 0)
+
     def clear_form(self) -> None:
         self.selected = None
+        self.cb_method.set("")
+        self._fill_paid_from("")
         for var in self.v.values():
             var.set("")
         self.v_1099.set(False)
@@ -404,7 +426,9 @@ class VendorsTab(PinLockable, ttk.Frame):
         return dict(name=name, address1=self.v["address1"].get().strip(), address2=self.v["address2"].get().strip(),
                     phone=self.v["phone"].get().strip(), email=self.v["email"].get().strip(),
                     default_category=self.v["cat"].get().strip(), notes=self.v["notes"].get().strip(),
-                    is_1099=bool(self.v_1099.get()), w9_on_file=bool(self.v_w9.get()))
+                    is_1099=bool(self.v_1099.get()), w9_on_file=bool(self.v_w9.get()),
+                    last_method=self.cb_method.get(),
+                    last_account_id=self.paid_from[max(self.cb_paid_from.current(), 0)][0])
 
     def add(self) -> None:
         if self.book is None or self.locked:

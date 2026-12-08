@@ -61,7 +61,7 @@ EXPENSE_HEADERS = ["ExpenseID", "Date", "Vendor", "VendorID", "Category", "Amoun
                    "CheckNumber", "Memo", "ReceiptFile", "Status", "Created", "RecurringID", "PersonID", "AccountID",
                    "RepairOrderID"]
 VENDOR_HEADERS = ["VendorID", "Name", "Address1", "Address2", "Phone", "Email", "DefaultCategory", "Is1099",
-                  "W9OnFile", "Notes", "Active"]
+                  "W9OnFile", "Notes", "Active", "LastMethod", "LastAccountID"]
 ACCOUNT_HEADERS = ["AccountID", "Name", "Type", "Last4", "OpeningBalance", "Active"]
 VENDOR_PAYMENT_HEADERS = ["CheckNumber", "CheckDate", "VendorID", "Payee", "Amount", "Memo", "ExpenseIDs",
                           "AccountID", "Voided"]
@@ -104,7 +104,8 @@ RECURRING_HEADERS = ["RecurringID", "Vendor", "Category", "Amount", "PaymentMeth
 #       deductions, credits, last year's tax, 110%)
 #  12 = 1.9: Assets sheet; use_assets / lock_assets settings
 #  13 = 1.10: Recurring WhenDue / AccountID and the Weekly / Every 2 weeks repeats (an older copy would add a
-#       "record it for me" bill as a draft, and read a weekly one as monthly)
+#       "record it for me" bill as a draft, and read a weekly one as monthly); Vendors LastMethod / LastAccountID;
+#       the home_snoozes setting
 SCHEMA_VERSION = 13
 META_KEYS = ("schema_version", "app_version")
 
@@ -599,7 +600,8 @@ class TimecardBook:
                       phone=_text(r.get("phone")), email=_text(r.get("email")),
                       default_category=_text(r.get("defaultcategory")), is_1099=_to_bool(r.get("is1099")),
                       w9_on_file=_to_bool(r.get("w9onfile")), notes=_text(r.get("notes")),
-                      active=_to_bool(r.get("active"), True))
+                      active=_to_bool(r.get("active"), True), last_method=_text(r.get("lastmethod")),
+                      last_account_id=_text(r.get("lastaccountid")))
 
     @staticmethod
     def _read_asset(r: dict[str, Any]) -> Asset | None:
@@ -900,11 +902,11 @@ class TimecardBook:
             _fmt_row(ws, ws.max_row, {2: FMT_DATE, 6: FMT_MONEY, 7: FMT_MONEY})
 
     def _write_vendors(self, ws: Worksheet) -> None:
-        _write_header(ws, VENDOR_HEADERS, [10, 28, 28, 28, 14, 24, 20, 8, 9, 30, 7])
+        _write_header(ws, VENDOR_HEADERS, [10, 28, 28, 28, 14, 24, 20, 8, 9, 30, 7, 14, 12])
         for v in sorted(self.vendors.values(), key=lambda v: v.vendor_id):
             ws.append([v.vendor_id, v.name, v.address1, v.address2, v.phone, v.email, v.default_category,
                        "Yes" if v.is_1099 else "No", "Yes" if v.w9_on_file else "No", v.notes,
-                       "Yes" if v.active else "No"])
+                       "Yes" if v.active else "No", v.last_method, v.last_account_id])
 
     def _write_accounts(self, ws: Worksheet) -> None:
         _write_header(ws, ACCOUNT_HEADERS, [10, 24, 12, 8, 14, 7])

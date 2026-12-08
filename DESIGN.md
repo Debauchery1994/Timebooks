@@ -798,3 +798,13 @@ stored (collect W-9s).
 - **Clear Old Copies…** (Settings > Backups, the status line, or Home's item): removes the copies TimeBooks kept in the
   "TimeBooks Backups" folder beside the workbook, keeping the newest 3, after asking. The backup folder is never
   touched; nothing is removed without a yes.
+
+## 1.10: A vendor remembers how you pay them
+- Saving an expense (not a draft) for a vendor on the list remembers on the vendor how it was paid and from which
+  account (`Vendor.last_method`, `last_account_id`; `vendors.remember_payment`). Checks written on Pay & Checks >
+  Vendor Checks don't change it.
+- A new expense starts with them as soon as its vendor is typed or picked, along with the category (the vendor's
+  default category, else the one used last time; `vendors.payment_defaults`). What's already been chosen on the form
+  is left alone, and an account that's no longer there isn't offered.
+- Vendors tab: **Usually paid by** and **Usually paid from**, shown and editable with the rest of the vendor.
+- Schema 13 (folded into item 2's bump): the `Vendors` sheet gets `LastMethod | LastAccountID`.

@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 from ..calc import ZERO
-from .. import expenses, phone_upload, receipts_ocr, scanning
+from .. import expenses, phone_upload, receipts_ocr, scanning, vendors
 from .. import money
 from .. import vendor_payments as vp
 from ..models import Expense, Recurring, Trip
@@ -45,6 +45,8 @@ class ExpenseDialog(ModalDialog):
     def body(self, f):
         e = self.e
         self.w: dict = {}
+        self._new = not (e.vendor or e.amount)   # a new, empty expense: the vendor's usual payment fills in
+        self._defaults_for = ""
 
         def row(r, label, widget):
             ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
@@ -151,8 +153,19 @@ class ExpenseDialog(ModalDialog):
             self._show_split()
 
     def _suggest_category(self, _e=None) -> None:
+        """The vendor typed or picked: fill in their category, and for a new expense how they were paid last time
+        and from which account (1.10, vendors.payment_defaults). Anything already chosen is left alone."""
+        name = self.w["vendor"].get()
+        category, method, account = vendors.payment_defaults(self.book, name)
         if not self.w["category"].get().strip():
-            self.w["category"].set(expenses.last_category_for(self.book.expenses, self.w["vendor"].get()))
+            self.w["category"].set(category)
+        if self._new and name.strip().lower() != self._defaults_for:
+            self._defaults_for = name.strip().lower()
+            if method:
+                self.w["method"].set(method)
+            ids = [aid for aid, _n in self.accounts]
+            if account in ids:
+                self.w["account_paid"].current(ids.index(account))
 
     def _choose_receipt(self) -> None:
         types = " ".join(f"*{s}" for s in expenses.RECEIPT_TYPES)
@@ -1024,6 +1037,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
             self.book.expenses.append(result)
         else:
             self.book.expenses[self.book.expenses.index(original)] = result
+        vendors.remember_payment(self.book, result)   # the next one for them starts paid the same way (1.10)
         self.app.mark_dirty()
         self.refresh()
         if self.tree.exists(result.expense_id):

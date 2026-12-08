@@ -36,6 +36,31 @@ def next_account_id(accounts: dict[str, Account]) -> str:
     return next_id("A", accounts, 2)
 
 
+def remember_payment(book: "TimecardBook", e: Expense) -> Vendor | None:
+    """An expense was saved (1.10): its vendor remembers how it was paid and from which account, so the next one
+    starts with them. Drafts don't count (they're not checked yet), and neither does a check written on Pay & Checks
+    (that's how vendor checks are paid, not how the owner pays this vendor otherwise)."""
+    if e.status == "Draft" or not e.vendor.strip():
+        return None
+    v = book.vendors.get(e.vendor_id) if e.vendor_id else None
+    v = v or find_vendor(book.vendors, e.vendor)
+    if v is None:
+        return None
+    v.last_method = e.payment_method
+    v.last_account_id = e.account_id
+    return v
+
+
+def payment_defaults(book: "TimecardBook", name: str) -> tuple[str, str, str]:
+    """What a new expense for `name` starts with: (category, payment method, account ID), each "" when not known.
+    The category is the vendor's default, else the one used last time."""
+    v = find_vendor(book.vendors, name) if name.strip() else None
+    category = (v.default_category if v else "") or expenses.last_category_for(book.expenses, name)
+    method = v.last_method if v and v.last_method in expenses.PAYMENT_METHODS else ""
+    account = v.last_account_id if v and v.last_account_id in book.accounts else ""
+    return category, method, account
+
+
 def find_vendor(vendors: dict[str, Vendor], name: str) -> Vendor | None:
     """The vendor whose name matches `name` (ignoring case, spaces and punctuation), if any."""
     k = _key(name)

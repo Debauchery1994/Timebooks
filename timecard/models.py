@@ -347,6 +347,9 @@ class Vendor:
     w9_on_file: bool = False
     notes: str = ""
     active: bool = True
+    # How they were paid last time (1.10): a new expense for them starts with it, as it does with the category
+    last_method: str = ""      # expenses.PAYMENT_METHODS, "" = not known
+    last_account_id: str = ""  # the account it was paid from, "" = not said
 
     @property
     def full_name(self) -> str:   # what the check printing calls the payee
