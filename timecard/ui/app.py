@@ -23,8 +23,8 @@ from ..calc import ZERO
 from ..models import Company
 from .. import (
     APP_NAME, __version__, advances, assets, backup, branding, calc, copies, diskspace, home, money, paths,
-    phone_upload, receipt_inbox, receipt_printer, receipt_watch, security, setup_check, setup_menu, timeclock,
-    updates,
+    phone_upload, previous_version, receipt_inbox, receipt_printer, receipt_watch, security, setup_check, setup_menu,
+    timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
@@ -162,6 +162,7 @@ class App(tk.Tk):
         self._snapshot_taken = False      # copy of the file as opened, made before the first autosave
         if getattr(sys, "frozen", False):   # only the installed/portable app checks; not tests or source runs
             self.after(4000, self._startup_update_check)
+            self.after(6000, self._tidy_update_files)
         # the receipt pop-up: a background watcher on the receipt printer hands printed jobs to Tk through a queue
         self._receipt_watch: receipt_watch.PrinterWatch | None = None
         self._receipt_watch_error = ""   # why watching the receipt printer stopped (Home warns, 1.10)
@@ -329,6 +330,7 @@ class App(tk.Tk):
         menubar.add_cascade(label="View", menu=vm)
         hm = tk.Menu(menubar, tearoff=0)
         hm.add_command(label="Check for Updates\u2026", command=self.check_for_updates)
+        hm.add_command(label="Go Back to the Previous Version\u2026", command=self.go_back)
         self.v_update_on_start = tk.BooleanVar(value=bool(self.settings.data.get("update_check_on_start", True)))
         hm.add_checkbutton(label="Check for updates at startup", variable=self.v_update_on_start,
                            command=self._toggle_update_on_start)
@@ -913,6 +915,7 @@ class App(tk.Tk):
             "output_folder": self.open_output_folder,
             "company": lambda: self.nb.select(self.company_tab),
             "clear_old_copies": self.offer_clear_old_copies,
+            "go_back": self.go_back,
             "setup_checklist": self.show_setup_checklist,
         }
         action = actions[step.key]
@@ -1699,14 +1702,79 @@ class App(tk.Tk):
         if setup is None:
             self.status("Update cancelled.")
             return
+        self._backup_before_update(info.version)
         try:
-            subprocess.Popen([str(setup), "--update", sys.executable, "--wait-pid", str(os.getpid())],
-                             cwd=str(setup.parent))
+            subprocess.Popen([str(setup), "--update", sys.executable, "--wait-pid", str(os.getpid()),
+                              "--from-version", __version__], cwd=str(setup.parent))
         except OSError as exc:
             messagebox.showerror("Update", f"Could not start the installer:\n{exc}", parent=self)
             return
         log.info("Starting update to %s; closing.", info.version)
         self._close()
+
+    def _backup_before_update(self, version: str) -> Path | None:
+        """A copy of the open workbook named "<workbook> before update to X.Y.Z" (1.10), through the normal backup:
+        to the backup folder (encrypted when backups are), else beside the workbook. Go Back offers it."""
+        if self.book is None or self.book.path is None:
+            return None
+        dest, key = self.safety_copy_target(Path(self.book.path))
+        try:
+            copy = backup.before_update(self.book.path, dest, version, key=key)
+        except OSError as exc:
+            log.warning("No copy of the workbook before updating: %s", exc)
+            return None
+        log.info("Copied the workbook before updating to %s: %s", version, copy)
+        return copy
+
+    def go_back(self) -> None:
+        """Help > Go Back to the Previous Version… (and Settings > This computer): put back the program the last
+        update replaced (previous_version.py). The workbooks stay as they are."""
+        folder = Path(sys.executable).resolve().parent
+        portable = paths.is_portable()
+        version = previous_version.available(folder, portable) if getattr(sys, "frozen", False) else None
+        if version is None:
+            messagebox.showinfo("Go Back", "There's no previous version kept on this computer.\n\nTimeBooks keeps "
+                                "the version an update replaced (from 1.10 on) when there's room on the drive. To "
+                                "go back by hand, reinstall that version from the GitHub releases page.", parent=self)
+            return
+        old = f"version {version}" if version else "the previous version"
+        copy = None
+        if self.book is not None and self.book.path is not None:
+            dest, _key = self.safety_copy_target(Path(self.book.path))
+            copy = backup.before_update_copy(dest, self.book.path)
+        msg = (f"Go back from {APP_NAME} {__version__} to {old}?\n\nTimeBooks closes, puts the previous version "
+               "back and opens again. Your workbooks, PIN and settings stay as they are.\n\nA workbook saved by "
+               f"{__version__} can be opened by the older version but not saved there (it would lose what's new).")
+        if copy is not None:
+            msg += (f"\n\nThe copy of this workbook from just before the update is kept here:\n{copy}\nUse "
+                    "File > Restore from Backup to go back to it if you need to.")
+        if not messagebox.askyesno("Go Back", msg, parent=self) or not self.confirm_discard():
+            return
+        try:
+            helper = previous_version.stage_helper(folder)
+            subprocess.Popen([str(helper), previous_version.GO_BACK_FLAG, str(folder), "--wait-pid",
+                              str(os.getpid())], cwd=str(helper.parent))
+        except OSError as exc:
+            messagebox.showerror("Go Back", f"Couldn't start going back:\n{exc}", parent=self)
+            return
+        log.info("Going back to %s; closing.", old)
+        self._close()
+
+    def _tidy_update_files(self) -> None:
+        """After an update: the installer it downloaded (57 MB on a 124 MB flash drive on 12/7) and copies left by
+        Go Back are removed once this version is running."""
+        previous_version.clear_helpers()
+        if not paths.is_portable():
+            return
+        folder = paths.portable_data_dir() / "Updates"
+        for old in folder.glob("TimeBooks-Setup-*.exe") if folder.is_dir() else ():
+            ver = old.stem.removeprefix("TimeBooks-Setup-")
+            if not updates.is_newer(ver, __version__):   # this version or older: it was installed (or skipped)
+                try:
+                    old.unlink()
+                    log.info("Removed the update installer %s", old.name)
+                except OSError as exc:
+                    log.warning("Could not remove %s: %s", old, exc)
 
     # ----- receipt pop-up (Sales tab > Receipt Pop-up…)
     def start_receipt_watch(self) -> None:
@@ -2066,6 +2134,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == receipt_printer.SETUP_FLAG:
         # the copy started with an administrator's OK to set up the TimeBooks printer: that, and nothing else
         return receipt_printer.setup_main(argv[1:])
+    if argv and argv[0] == previous_version.GO_BACK_FLAG:
+        # the temporary copy that puts the previous version back once TimeBooks has closed (Help > Go Back)
+        return previous_version.go_back_main(argv[1:])
     setup_logging()
     _enable_dpi_awareness()
     app = App(load_last=not argv)

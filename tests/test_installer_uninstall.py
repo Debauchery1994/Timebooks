@@ -167,5 +167,41 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+
+class OpenWhileUninstallingTests(unittest.TestCase):
+    """1.10: uninstalling while TimeBooks is open left the program folder and still said it was removed."""
+
+    setUp = UninstallTests.setUp   # the same pretend install folder, shortcuts and %TEMP%
+
+    def test_finds_only_a_timebooks_running_from_the_install_folder(self) -> None:
+        exe = str(self.install_dir / "TimeBooks.exe")
+        other = str(self.root / "USB" / "TimeBooks Portable" / "TimeBooks.exe")
+        self.assertEqual(installer.running_from(self.install_dir, [(10, exe), (11, other)]), [10])
+        self.assertEqual(installer.running_from(self.install_dir, [(11, other)]), [])
+
+    def test_says_when_the_folder_is_left(self) -> None:
+        with mock.patch.object(installer.shutil, "rmtree"):   # a file in use: nothing could be removed
+            self.assertEqual(installer.uninstall(), "left")
+        self.assertTrue(self.install_dir.exists())
+        self.assertIn(str(self.install_dir), installer.LEFT_MESSAGE.format(app="TimeBooks", folder=self.install_dir))
+
+    def test_reports_removed_and_handed_off(self) -> None:
+        with mock.patch.object(installer.subprocess, "Popen"):
+            self.assertEqual(installer.uninstall(), "removed")
+        (self.install_dir / "_internal").mkdir(parents=True)
+        with mock.patch.object(installer, "_running_from", return_value=True), \
+                mock.patch.object(installer.sys, "executable", str(self.install_dir / "Uninstall.exe")), \
+                mock.patch.object(installer.shutil, "copy2"), \
+                mock.patch.object(installer.subprocess, "Popen"):
+            self.assertEqual(installer.uninstall(), "handed_off")
+
+    def test_the_previous_version_goes_too(self) -> None:
+        kept = self.install_dir.parent / "TimeBooks Previous version"
+        kept.mkdir()
+        (kept / "TimeBooks.exe").write_text("old")
+        with mock.patch.object(installer.subprocess, "Popen"):
+            installer.uninstall()
+        self.assertFalse(kept.exists())
+
 if __name__ == "__main__":
     unittest.main()

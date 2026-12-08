@@ -204,6 +204,30 @@ class InstallerUpdateTests(unittest.TestCase):
         self.assertEqual(Path(os.environ["TIMEBOOKS_SETTINGS_DIR"]),
                          paths.portable_data_dir(folder) / "Settings")
 
+    def test_update_keeps_the_previous_version_and_go_back_restores_it(self) -> None:
+        # 1.10: updates you can undo. One previous version, the workbook never touched.
+        from timecard import previous_version as pv
+        folder = self.root / "USB" / paths.PORTABLE_FOLDER
+        (folder / "_internal").mkdir(parents=True)
+        (folder / "TimeBooks.exe").write_text("old exe")
+        (folder / "_internal" / "old.dll").write_text("old")
+        (folder / paths.PORTABLE_MARKER).write_text("portable")
+        wb = paths.portable_data_dir(folder) / "Workbooks" / "Acme 2026.xlsx"
+        wb.parent.mkdir(parents=True)
+        wb.write_text("workbook")
+        installer.update(folder / "TimeBooks.exe", from_version="1.9.0")
+        kept = folder / pv.PORTABLE_NAME
+        self.assertEqual((kept / "TimeBooks.exe").read_text(), "old exe")
+        self.assertEqual(pv.available(folder, True), "1.9.0")
+        self.assertEqual((folder / "TimeBooks.exe").read_text(), "new exe")
+        installer.update(folder / "TimeBooks.exe", from_version="1.10.0")   # a second update replaces the copy
+        self.assertEqual((kept / "TimeBooks.exe").read_text(), "new exe")
+        self.assertEqual(pv.available(folder, True), "1.10.0")
+        (folder / "TimeBooks.exe").write_text("newest exe")
+        pv.restore(folder, True)
+        self.assertEqual((folder / "TimeBooks.exe").read_text(), "new exe")
+        self.assertEqual(wb.read_text(), "workbook")
+
     def test_installed_copy_keeps_existing_shortcut_choices(self) -> None:
         desktop, start = self.root / "Desktop.lnk", self.root / "Start.lnk"
         start.write_text("lnk")   # Start Menu shortcut exists, Desktop one was removed by the user

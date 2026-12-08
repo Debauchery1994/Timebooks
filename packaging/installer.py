@@ -22,8 +22,9 @@ folder by timecard.paths the first time it's needed. Uninstall TimeCard Pro itse
                             workbook; without --pin the app asks for a PIN on first use; --company
                             creates this year's workbook in Documents\\TimeBooks unless one is already set up)
   Setup.exe --silent --portable E:\\   make a portable copy in E:\\TimeBooks Portable
-  Setup.exe --update <TimeBooks.exe> [--wait-pid N]
-                            started by the app's Check for Updates: waits for the app to close, updates that copy
+  Setup.exe --update <TimeBooks.exe> [--wait-pid N] [--from-version X.Y.Z]
+                            started by the app's Check for Updates: waits for the app to close, keeps the program
+                            it replaces in a Previous version folder (Help > Go Back, 1.10), updates that copy
                             (installed or portable, keeping shortcut choices, PIN and settings) and restarts it
   Uninstall.exe --uninstall remove (Uninstall.exe is a copy of Setup.exe placed in the install dir)
   Uninstall.exe --finish-uninstall --wait-pid N
@@ -46,7 +47,7 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-from timecard import __version__, paths, security
+from timecard import __version__, paths, previous_version, security
 
 APP_NAME = "TimeBooks"
 APP_EXE = "TimeBooks.exe"
@@ -172,18 +173,72 @@ def install(desktop_shortcut: bool = True, start_menu_shortcut: bool = True) -> 
     return exe
 
 
-def uninstall() -> None:
+def process_images() -> list[tuple[int, str]]:
+    """(process ID, full path of its program) for every process this user can see; [] when Windows can't say."""
+    from ctypes import wintypes as w
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ProcessID", w.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", w.DWORD), ("cntThreads", w.DWORD),
+                    ("th32ParentProcessID", w.DWORD), ("pcPriClassBase", w.LONG), ("dwFlags", w.DWORD),
+                    ("szExeFile", w.WCHAR * 260)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.argtypes, k32.CreateToolhelp32Snapshot.restype = [w.DWORD, w.DWORD], w.HANDLE
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.Process32FirstW.restype = k32.Process32NextW.restype = w.BOOL
+    k32.OpenProcess.argtypes, k32.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = w.BOOL
+    k32.CloseHandle.argtypes, k32.CloseHandle.restype = [w.HANDLE], w.BOOL
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
+    if not snap or snap == w.HANDLE(-1).value:
+        return []
+    out = []
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.szExeFile.lower() == APP_EXE.lower():
+                h = k32.OpenProcess(0x1000, False, entry.th32ProcessID)   # PROCESS_QUERY_LIMITED_INFORMATION
+                if h:
+                    try:
+                        buf, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+                        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                            out.append((entry.th32ProcessID, buf.value))
+                    finally:
+                        k32.CloseHandle(h)
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return out
+
+
+def running_from(folder: Path, images: list[tuple[int, str]] | None = None) -> list[int]:
+    """Process IDs of a TimeBooks.exe started from `folder` (1.10: uninstalling while it's open left the whole
+    program folder behind and still said it was removed)."""
+    images = process_images() if images is None else images
+    want = os.path.normcase(str(Path(folder).resolve() / APP_EXE))
+    return [pid for pid, image in images if os.path.normcase(str(Path(image).resolve())) == want]
+
+
+def uninstall() -> str:
+    """Remove the shortcuts, the Apps entry and the program folder. "removed", "handed_off" (a copy in %TEMP%
+    finishes once this uninstaller closes) or "left" (the folder, or part of it, couldn't be removed). The caller
+    checks running_from() first: never removes anything while TimeBooks is open."""
     for link in (START_MENU, DESKTOP):
         link.unlink(missing_ok=True)
+    previous_version.remove_previous(INSTALL_DIR, False)
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, REG_KEY)
     except FileNotFoundError:
         pass
     if not INSTALL_DIR.exists():
-        return
+        return "removed"
     if not _running_from(INSTALL_DIR):
         shutil.rmtree(INSTALL_DIR, ignore_errors=True)
-        return
+        return "left" if INSTALL_DIR.exists() else "removed"
     # Windows won't delete the EXE that's running, so a copy in %TEMP% removes the folder once this one has closed
     # (what most uninstallers do). Copies left by earlier uninstalls are cleared first.
     temp = Path(tempfile.gettempdir())
@@ -193,8 +248,10 @@ def uninstall() -> None:
     shutil.copy2(sys.executable, helper)
     # PYINSTALLER_RESET_ENVIRONMENT: the copy runs as its own program, not as a child of this one, whose unpacked
     # files are deleted when it closes.
-    subprocess.Popen([str(helper), FINISH_UNINSTALL, "--wait-pid", str(os.getpid())], cwd=str(helper.parent),
+    quiet = ["--silent"] if "--silent" in sys.argv[1:] else []
+    subprocess.Popen([str(helper), FINISH_UNINSTALL, "--wait-pid", str(os.getpid()), *quiet], cwd=str(helper.parent),
                      env={**app_env(), "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+    return "handed_off"
 
 
 def _running_from(folder: Path) -> bool:
@@ -218,6 +275,20 @@ def finish_uninstall(wait_pid: int | None, retries: int = 10, delay_s: float = 1
             if attempt < retries - 1:
                 time.sleep(delay_s)
     return not INSTALL_DIR.exists()
+
+
+LEFT_MESSAGE = ("{app} was removed from the Start menu and Settings > Apps, but its program folder couldn't be "
+                "removed:\n{folder}\n\nClose any window that's using it (TimeBooks itself, or a File Explorer "
+                "window), then delete that folder. Your workbooks aren't in it.")
+OPEN_MESSAGE = ("{app} is open. Save your work and close it, then click Retry.\n\nNothing has been removed yet.")
+
+
+def say(text: str, error: bool = True) -> None:
+    """A message box with no window of our own (the %TEMP% copy that finishes an uninstall)."""
+    user32 = ctypes.WinDLL("user32")
+    user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+    user32.MessageBoxW.restype = ctypes.c_int
+    user32.MessageBoxW(None, text, f"{APP_NAME} Setup", 0x10 if error else 0x40)
 
 
 def _settings_file(settings_dir: Path) -> Path:
@@ -364,12 +435,18 @@ def wait_for_exit(pid: int, timeout_s: float = 120) -> bool:
         k32.CloseHandle(handle)
 
 
-def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0) -> Path:
+def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0, from_version: str = "") -> Path:
     """Update the copy `app_exe` belongs to: a portable copy in place, otherwise the installed copy
-    (keeping whichever shortcuts exist). Retries while Windows still has the old files locked."""
+    (keeping whichever shortcuts exist). Retries while Windows still has the old files locked.
+    First the program being replaced is kept in its Previous version folder (1.10), so Help > Go Back can put it
+    back; skipped when the drive is short of room."""
     folder = Path(app_exe).resolve().parent
     portable = paths.is_portable(folder)
     use_settings_dir(paths.portable_data_dir(folder) / "Settings" if portable else installed_settings_dir())
+    try:
+        previous_version.keep_previous(folder if portable else INSTALL_DIR, portable, from_version)
+    except OSError:
+        pass   # the update still goes ahead; Go Back just isn't offered
     for attempt in range(retries):
         try:
             return install_portable(folder) if portable else install(DESKTOP.exists(), START_MENU.exists())
@@ -386,7 +463,7 @@ def _arg(name: str) -> str | None:
     return argv[argv.index(name) + 1] if name in argv[:-1] else None
 
 
-def update_gui(app_exe: Path, wait_pid: int | None) -> None:
+def update_gui(app_exe: Path, wait_pid: int | None, from_version: str = "") -> None:
     """Small 'Updating…' window around update(); restarts the app when done."""
     import tkinter as tk
     from tkinter import messagebox, ttk
@@ -415,7 +492,7 @@ def update_gui(app_exe: Path, wait_pid: int | None) -> None:
             if wait_pid and not wait_for_exit(wait_pid):
                 raise RuntimeError(f"{APP_NAME} did not close. Close it and run the update again.")
             result["stage"] = f"Installing version {VERSION}…"
-            result["exe"] = update(app_exe)
+            result["exe"] = update(app_exe, from_version=from_version)
         except Exception as exc:  # noqa: BLE001 - shown to the user
             result["error"] = exc
 
@@ -495,8 +572,15 @@ def gui(mode: str) -> None:
         if messagebox.askyesno(f"{APP_NAME} Setup",
                                f"Remove {APP_NAME} from this computer?\n\n"
                                "Your timecard workbooks (.xlsx) will NOT be deleted."):
-            uninstall()
-            messagebox.showinfo(f"{APP_NAME} Setup", f"{APP_NAME} was removed.")
+            # never close it for the owner: they may have work open (1.10)
+            while running_from(INSTALL_DIR):
+                if not messagebox.askretrycancel(f"{APP_NAME} Setup", OPEN_MESSAGE.format(app=APP_NAME)):
+                    root.destroy()
+                    return
+            if uninstall() == "left":
+                messagebox.showwarning(f"{APP_NAME} Setup", LEFT_MESSAGE.format(app=APP_NAME, folder=INSTALL_DIR))
+            else:   # handed off: the %TEMP% copy says so itself if the folder stays
+                messagebox.showinfo(f"{APP_NAME} Setup", f"{APP_NAME} was removed.")
         root.destroy()
         return
 
@@ -748,13 +832,18 @@ def main() -> None:
     mode = "uninstall" if "--uninstall" in args else "install"
     if FINISH_UNINSTALL in args:
         pid = _arg("--wait-pid")
-        finish_uninstall(int(pid) if pid and pid.isdigit() else None)
+        if not finish_uninstall(int(pid) if pid and pid.isdigit() else None) and "--silent" not in args:
+            say(LEFT_MESSAGE.format(app=APP_NAME, folder=INSTALL_DIR))
     elif "--update" in args:
         pid = _arg("--wait-pid")
-        update_gui(Path(_arg("--update") or INSTALL_DIR / APP_EXE), int(pid) if pid and pid.isdigit() else None)
+        update_gui(Path(_arg("--update") or INSTALL_DIR / APP_EXE), int(pid) if pid and pid.isdigit() else None,
+                   _arg("--from-version") or "")
     elif "--silent" in args:
         if mode == "uninstall":
-            uninstall()
+            if running_from(INSTALL_DIR):
+                sys.exit(1)   # TimeBooks is open: nothing removed
+            if uninstall() == "left":
+                sys.exit(2)
         elif "--portable" in sys.argv[:-1]:
             target = portable_target(sys.argv[sys.argv.index("--portable") + 1])
             settings = paths.portable_data_dir(target) / "Settings"

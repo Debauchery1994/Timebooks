@@ -808,3 +808,35 @@ stored (collect W-9s).
   is left alone, and an account that's no longer there isn't offered.
 - Vendors tab: **Usually paid by** and **Usually paid from**, shown and editable with the rest of the vendor.
 - Schema 13 (folded into item 2's bump): the `Vendors` sheet gets `LastMethod | LastAccountID`.
+
+## 1.10: Uninstalling while TimeBooks is open
+- Before anything is removed, Setup looks for a TimeBooks.exe started from the install folder
+  (`installer.running_from`, through Windows' process list). If one is open it says so ("TimeBooks is open. Save
+  your work and close it, then click Retry. Nothing has been removed yet.") with Retry / Cancel. It never closes
+  TimeBooks for the owner. A silent uninstall exits with code 1 and removes nothing.
+- `uninstall()` says what happened: removed, handed off to the %TEMP% copy, or left. When the program folder (or part
+  of it) is still there, Setup says so plainly with its path, whether it was the uninstaller itself or the %TEMP%
+  copy that tried (a silent uninstall exits with code 2). Only then is "TimeBooks was removed" not said.
+- The Previous version folder (below) is removed with the program.
+
+## 1.10: Updates you can undo
+- Before an update replaces anything, Setup (`--update … --from-version X.Y.Z`) copies the program it's about to
+  replace (TimeBooks.exe and _internal; never data) to a **Previous version** folder: installed, next to the
+  install folder (`%LOCALAPPDATA%\Programs\TimeBooks Previous version`); portable, inside TimeBooks Portable. Only one
+  is kept; the next update replaces it. It's skipped when it would leave the drive with under 50 MB (the update
+  still goes ahead; Go Back isn't offered).
+- Before starting Setup, TimeBooks copies the open workbook through the normal backup (the backup folder, encrypted
+  when backups are; else beside the workbook) as "<workbook> before update to X.Y.Z" (`backup.before_update`). One
+  such copy per workbook; it isn't pruned with the dated copies.
+- **Help > Go Back to the Previous Version…** (also Settings > This computer): says which version it goes back to,
+  that a workbook saved by the newer version can be opened by the older one but not saved, and where the "before
+  update" copy of the workbook is (File > Restore from Backup brings it back). On yes, a copy of the running program
+  in %TEMP% (`TimeBooks.exe --go-back <program folder> --wait-pid N`) waits for TimeBooks to close, moves the
+  current program aside, moves the previous one in (undone if anything fails), and starts TimeBooks again. It refuses
+  any folder that isn't a TimeBooks program folder with a previous version. Leftover %TEMP% copies are removed at the
+  next start.
+- If TimeBooks.exe itself is gone (an antivirus program removed it, as on 12/6), TimeBooks can't help from inside:
+  the release notes say to put it back with Help > Go Back from the previous version, or reinstall from the GitHub
+  release. TimeBooks and Setup never add a Windows Defender exclusion; the owner adds one by hand if needed.
+- After an update, a portable copy removes the installer it downloaded into Data\Updates (this version or older)
+  once the new version is running (found 12/7: 57 MB left on a 124 MB drive).

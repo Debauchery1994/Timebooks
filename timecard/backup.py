@@ -163,6 +163,38 @@ def backup_workbook(workbook: str | Path, dest_root: str | Path, keep: int = DEF
     return target
 
 
+BEFORE_UPDATE = "before update to"   # "<workbook> before update to 1.10.0.xlsx" (1.10)
+
+
+def before_update(workbook: str | Path, dest_root: str | Path, version: str, key: BackupKey | None = None) -> Path:
+    """The copy made just before an update to `version` (1.10), kept beside the dated backups but never pruned with
+    them, so Help > Go Back can offer it: a workbook saved by the newer version can't be saved by the older one."""
+    src = Path(workbook)
+    if not src.is_file():
+        raise FileNotFoundError(f"The workbook has not been saved yet: {src}")
+    if not Path(dest_root).is_dir():
+        raise OSError(f"The backup folder is not available: {dest_root}")
+    folder = backup_folder(dest_root, src)
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{src.stem} {BEFORE_UPDATE} {version}"
+    for old in folder.glob(f"{src.stem} {BEFORE_UPDATE} *"):   # one at a time: the latest update's
+        old.unlink(missing_ok=True)
+    if key is not None:
+        target = folder / f"{name}{ENCRYPTED_SUFFIX}"
+        _write_atomic(target, encrypt(src.read_bytes(), key))
+    else:
+        target = folder / f"{name}.xlsx"
+        _write_atomic(target, src.read_bytes())
+    return target
+
+
+def before_update_copy(dest_root: str | Path, workbook: str | Path) -> Path | None:
+    """The "before update" copy of `workbook` in the backup folder, if there is one."""
+    folder = backup_folder(dest_root, workbook)
+    found = sorted(folder.glob(f"{Path(workbook).stem} {BEFORE_UPDATE} *")) if folder.is_dir() else []
+    return found[-1] if found else None
+
+
 def backup_receipts(workbook: str | Path, dest_root: str | Path, key: BackupKey | None = None) -> int:
     """Copy the workbook's receipt files (Receipts folder next to it) to "<workbook name> Receipts" in the backup root,
     only the ones not copied yet (a receipt file never changes once filed). With `key` they're encrypted

@@ -75,6 +75,7 @@ GROUPS: tuple[tuple[str, tuple[Step, ...]], ...] = (
              check=True),
         Step("output_folder", "Open Output Folder"),
         Step("setup_checklist", "Setup Checklist…", book=False),
+        Step("go_back", "Go Back to the Previous Version…", needs=NEEDS_INSTALLED, book=False),
     )),
     ("Company", (
         Step("company", "Company Settings…", tab="company"),
