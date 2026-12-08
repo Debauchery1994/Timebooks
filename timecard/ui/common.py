@@ -542,11 +542,22 @@ def open_file(path: Path) -> None:
         messagebox.showwarning(APP_NAME, f"The file was created but could not be opened:\n{path}\n\n{exc}")
 
 
+def grab_open(root: tk.Misc) -> bool:
+    """Whether a window of ours holds the grab. grab_current() raises KeyError('popdown') while a combobox's list is
+    dropped down (Tk names that window, but tkinter has no widget for it): seen 11/12, 11/20 and 12/7, each time a
+    crash. A dropped-down list counts as a grab (1.10)."""
+    try:
+        return root.grab_current() is not None
+    except (KeyError, tk.TclError):
+        return True
+
+
 def app_busy(root: tk.Misc) -> bool:
-    """True while the app is waiting on the user: one of our dialogs holds the grab, or a Windows dialog
-    (messagebox, Open / Save As) has disabled the main window. Tk timers keep running under Windows dialogs and
-    they take no grab, so grab_current() alone isn't enough. Check this before popping up anything unasked."""
-    if root.grab_current() is not None:
+    """True while the app is waiting on the user: one of our dialogs holds the grab (or a list is dropped down), or a
+    Windows dialog (messagebox, Open / Save As) has disabled the main window. Tk timers keep running under Windows
+    dialogs and they take no grab, so grab_current() alone isn't enough. Check this before popping up anything
+    unasked."""
+    if grab_open(root):
         return True
     if sys.platform == "win32":
         try:
@@ -835,11 +846,12 @@ def side_panel(master, title: str, padding: int = 12) -> ttk.LabelFrame:
 class ModalDialog(tk.Toplevel):
     """Simple OK/Cancel modal. Subclasses implement body(frame) and apply() -> bool."""
 
-    def __init__(self, master, title: str):
+    def __init__(self, master, title: str, transient: bool = True):
         super().__init__(master)
         self.withdraw()
         self.title(title)
-        self.transient(master.winfo_toplevel())
+        if transient:   # not for a pop-up that must show over other programs with TimeBooks minimized (1.10)
+            self.transient(master.winfo_toplevel())
         self.resizable(False, False)
         self.result = None
         outer = ttk.Frame(self, padding=16)

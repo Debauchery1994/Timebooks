@@ -16,11 +16,16 @@ Rules:
   * "kept <stamp>.pdf" is a receipt that couldn't be saved (the wrong year's workbook was open): left for the owner,
     never picked up again
   * oldest first: the stamp sorts by time
+  * every step is logged with the file's name in quotes (1.10): captured "waiting <stamp>.pdf" (size), sent to the
+    receipt printer (job), pop-up shown, filled from (file, text or OCR), saved as sale / skipped / closed without
+    saving, moved to Done / Skipped; and failures with the reason (still being written after STILL_WRITING_SECONDS,
+    didn't print). On 12/7 "...: waiting <stamp>.pdf" was misread as "stuck": "waiting" is part of the file's name
 """
 from __future__ import annotations
 
 import logging
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +33,7 @@ log = logging.getLogger(__name__)
 
 INCOMING = "incoming.pdf"
 WAITING, PRINTED, KEPT = "waiting", "printed", "kept"
+STILL_WRITING_SECONDS = 30   # incoming.pdf still growing (or held by Windows) this long: say so in the log
 
 
 class Inbox:
@@ -36,6 +42,8 @@ class Inbox:
     def __init__(self, folder: str | os.PathLike):
         self.folder = Path(folder)
         self._last_size: int | None = None   # incoming.pdf's size at the last look (it must stop growing)
+        self._first_seen: float | None = None   # when this incoming.pdf was first seen (time.monotonic())
+        self._warned = False
 
     @property
     def incoming(self) -> Path:
@@ -47,21 +55,34 @@ class Inbox:
         try:
             size = self.incoming.stat().st_size
         except FileNotFoundError:
-            self._last_size = None
+            self._last_size = self._first_seen = None
+            self._warned = False
             return None
         except OSError:
             return None
+        now = time.monotonic()
+        if self._first_seen is None:
+            self._first_seen = now
         if size == 0 or size != self._last_size:
             self._last_size = size
+            self._still_writing(now, size)
             return None
         dest = self._new_name(WAITING)
         try:
             os.rename(self.incoming, dest)
         except OSError:   # still open in the spooler
+            self._still_writing(now, size)
             return None
-        self._last_size = None
-        log.info("Receipt printed to the TimeBooks printer: %s", dest.name)
+        self._last_size = self._first_seen = None
+        self._warned = False
+        log.info('Receipt captured "%s" (%s bytes) from the TimeBooks printer', dest.name, size)
         return dest
+
+    def _still_writing(self, now: float, size: int) -> None:
+        if not self._warned and self._first_seen is not None and now - self._first_seen >= STILL_WRITING_SECONDS:
+            self._warned = True
+            log.warning('Receipt "%s" still being written after %d seconds (%s bytes so far)', INCOMING,
+                        STILL_WRITING_SECONDS, size)
 
     def files(self, state: str) -> list[Path]:
         """The inbox's receipts in one state, oldest first."""
@@ -79,8 +100,9 @@ class Inbox:
         try:
             os.rename(path, dest)
         except OSError:
-            log.warning("Could not rename %s to %s", path, dest.name, exc_info=True)
+            log.warning('Could not rename receipt "%s" to "%s"', path.name, dest.name, exc_info=True)
             return None
+        log.info('Receipt "%s" is now "%s"', path.name, dest.name)
         return dest
 
     @staticmethod

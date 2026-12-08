@@ -291,6 +291,39 @@ def say(text: str, error: bool = True) -> None:
     user32.MessageBoxW(None, text, f"{APP_NAME} Setup", 0x10 if error else 0x40)
 
 
+def broken_copies(drives: list[str] | None = None) -> list[tuple[Path, bool]]:
+    """TimeBooks copies on this PC that can't start: the program folder is there but TimeBooks.exe isn't (12/6: an
+    antivirus program removed it). (folder, portable) for the installed copy and portable copies on removable
+    drives."""
+    out = []
+    if (INSTALL_DIR / "_internal").is_dir() and not (INSTALL_DIR / APP_EXE).is_file():
+        out.append((INSTALL_DIR, False))
+    for d in drives if drives is not None else removable_drives():
+        folder = Path(d) / paths.PORTABLE_FOLDER
+        if paths.is_portable(folder) and not (folder / APP_EXE).is_file():
+            out.append((folder, True))
+    return out
+
+
+def broken_report(folder: Path, portable: bool) -> tuple[Path, str, str]:
+    """Report a Problem from Setup when TimeBooks itself can't run (the same report as the app's, with what Setup
+    can see): (report folder, report ID, report.md text)."""
+    from timecard import problem_report as pr
+    root = (paths.portable_data_dir(folder) if portable else installed_settings_dir(migrate=False)) / "Reports"
+    rid = pr.report_id()
+    prev = previous_version.available(folder, portable)
+    facts = {"Report": rid, "Setup": VERSION, "Windows": pr.windows_version(),
+             "Copy": f"{'portable' if portable else 'installed'}: TimeBooks.exe is missing from its program folder",
+             "Previous version kept": prev or ("yes" if prev == "" else "no")}
+    settings = paths.portable_data_dir(folder) / "Settings" if portable else installed_settings_dir(migrate=False)
+    report = pr.report_md(rid, facts, [], error="TimeBooks.exe is missing (an antivirus program may have removed it)")
+    out = pr.new_folder(root)
+    pr.write(out, report, pr.tail(settings / "app.log", pr.LOG_LINES), pr.tail(settings / "update.log",
+                                                                                pr.UPDATE_LINES),
+             pr.scrub_for(None, None))
+    return out, rid, report
+
+
 def _settings_file(settings_dir: Path) -> Path:
     return settings_dir / "settings.json"
 
@@ -435,6 +468,17 @@ def wait_for_exit(pid: int, timeout_s: float = 120) -> bool:
         k32.CloseHandle(handle)
 
 
+def update_log(message: str) -> None:
+    """A line in the update log (update.log beside the settings; Report a Problem includes its end, 1.10)."""
+    try:
+        folder = paths.settings_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "update.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except OSError:
+        pass
+
+
 def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0, from_version: str = "") -> Path:
     """Update the copy `app_exe` belongs to: a portable copy in place, otherwise the installed copy
     (keeping whichever shortcuts exist). Retries while Windows still has the old files locked.
@@ -443,10 +487,13 @@ def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0, from_version:
     folder = Path(app_exe).resolve().parent
     portable = paths.is_portable(folder)
     use_settings_dir(paths.portable_data_dir(folder) / "Settings" if portable else installed_settings_dir())
+    update_log(f"Updating the {'portable' if portable else 'installed'} copy from {from_version or '?'} to {VERSION}")
     try:
-        previous_version.keep_previous(folder if portable else INSTALL_DIR, portable, from_version)
-    except OSError:
-        pass   # the update still goes ahead; Go Back just isn't offered
+        kept = previous_version.keep_previous(folder if portable else INSTALL_DIR, portable, from_version)
+        update_log("Kept the previous version for Go Back" if kept else
+                   "Previous version not kept (not enough room, or no program there)")
+    except OSError as exc:
+        update_log(f"Previous version not kept: {exc}")   # the update still goes ahead; Go Back isn't offered
     for attempt in range(retries):
         try:
             return install_portable(folder) if portable else install(DESKTOP.exists(), START_MENU.exists())
@@ -495,6 +542,7 @@ def update_gui(app_exe: Path, wait_pid: int | None, from_version: str = "") -> N
             result["exe"] = update(app_exe, from_version=from_version)
         except Exception as exc:  # noqa: BLE001 - shown to the user
             result["error"] = exc
+            update_log(f"Update failed: {type(exc).__name__}: {exc}")
 
     def poll() -> None:
         if "stage" in result:
@@ -509,6 +557,7 @@ def update_gui(app_exe: Path, wait_pid: int | None, from_version: str = "") -> N
             root.destroy()
             return
         exe = result["exe"]
+        update_log(f"Updated to {VERSION}; starting TimeBooks")
         subprocess.Popen([str(exe)], cwd=str(exe.parent), env=app_env())
         root.destroy()
 
@@ -555,6 +604,58 @@ def scrolling_frame(root, tk, ttk, margin: int = 110):
     return frm
 
 
+def _broken_box(frm, root, tk, ttk, messagebox, folder: Path, portable: bool) -> None:
+    """The box at the top of Setup when a copy is broken: Repair (install over it, below), Go Back (when a previous
+    version is kept) and Report to Claude / on GitHub, the same report the app makes."""
+    import webbrowser
+    from timecard import problem_report as pr
+    box = ttk.LabelFrame(frm, text="TimeBooks on this computer can't start", padding=10)
+    box.pack(fill="x", pady=(0, 12))
+    ttk.Label(box, text=f"TimeBooks.exe is missing from\n{folder}\n(an antivirus program may have removed it). "
+              "Your workbooks are safe. Repair: install below. Or:", justify="left").pack(anchor="w")
+    row = ttk.Frame(box)
+    row.pack(anchor="w", pady=(6, 0))
+
+    def go_back() -> None:
+        try:
+            previous_version.restore(folder, portable)
+        except OSError as exc:
+            messagebox.showerror(f"{APP_NAME} Setup", f"Couldn't go back:\n{exc}")
+            return
+        messagebox.showinfo(f"{APP_NAME} Setup", "The previous version is back. Open TimeBooks as usual.")
+        root.destroy()
+
+    def report(how: str) -> None:
+        if how == "github" and not messagebox.askokcancel(f"{APP_NAME} Setup", pr.GITHUB_WARNING + " Continue?"):
+            return
+        try:
+            out, _rid, text = broken_report(folder, portable)
+        except OSError as exc:
+            messagebox.showerror(f"{APP_NAME} Setup", f"Couldn't make the report:\n{exc}")
+            return
+        os.startfile(out)  # type: ignore[attr-defined]
+        if how == "github":
+            webbrowser.open(pr.github_link("TimeBooks.exe is missing", "TimeBooks.exe is missing.", text, pr.Scrub()))
+            return
+        try:
+            if not pr.claude_registered():
+                raise OSError("no Claude app")
+            os.startfile(pr.claude_link(out, pr.prompt()))  # type: ignore[attr-defined]
+        except (OSError, ValueError):
+            root.clipboard_clear()
+            root.clipboard_append(pr.prompt())
+            messagebox.showinfo(f"{APP_NAME} Setup", f"The prompt is copied: open Claude, attach this folder, and "
+                                f"paste.\n\n{out}")
+
+    if previous_version.available(folder, portable) is not None:
+        ttk.Button(row, text="Go Back to the Previous Version", command=go_back).pack(side="left", padx=(0, 6))
+    order = [("Report to Claude", "claude"), ("Report on GitHub", "github")]
+    if not pr.claude_registered():
+        order.reverse()
+    for text, how in order:
+        ttk.Button(row, text=text, command=lambda h=how: report(h)).pack(side="left", padx=(0, 6))
+
+
 def gui(mode: str) -> None:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -584,6 +685,9 @@ def gui(mode: str) -> None:
         root.destroy()
         return
 
+    broken = broken_copies()
+    if broken:   # 1.10: TimeBooks can't run (its exe is gone), so its own Report button can't help: Setup offers it
+        _broken_box(frm, root, tk, ttk, messagebox, *broken[0])
     ttk.Label(frm, text=f"Install {APP_NAME} {VERSION}", font=("Segoe UI", 14, "bold")).pack(anchor="w")
     ttk.Label(frm, text="Employee time cards, yearly time log, payroll and check printing.\n"
                         "Data is stored in GridCraft-compatible Excel workbooks.",

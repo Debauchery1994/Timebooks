@@ -22,15 +22,15 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ..calc import ZERO
 from ..models import Company
 from .. import (
-    APP_NAME, __version__, advances, assets, backup, branding, calc, copies, diskspace, home, money, paths,
-    phone_upload, previous_version, receipt_inbox, receipt_printer, receipt_watch, security, setup_check, setup_menu,
-    timeclock, updates,
+    APP_NAME, __version__, advances, assets, backup, branding, calc, copies, diskspace, home, invoice_import, money,
+    paths, phone_upload, previous_version, problem_report, receipt_inbox, receipt_printer, receipt_watch, security,
+    setup_check, setup_menu, timeclock, updates,
 )
 from ..storage import TimecardBook, WorkbookError
 from .common import (
     AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS, F, GRIDCRAFT_EXE, LOG_PATH, OLD_OUTPUT_DIR_NAME, OUTPUT_DIR_NAME, P,
     SETTINGS_DIR, Settings, TEXT_SCALES, THEMES, THEME_NAMES, _appearance, _apply_brand_palette, _brand,
-    app_busy, apply_appearance, apply_tk_colors,
+    app_busy, apply_appearance, apply_tk_colors, grab_open,
     fit_tabs, is_salaried, log, logo_photo, open_file, recent_labels, relayout_flows, safe_filename, scaled,
     setup_logging, tag_role,
 )
@@ -49,6 +49,7 @@ from .dialogs import BackupDialog, NewYearDialog, OtherCopyDialog, RestoreDialog
 from .employees_tab import EmployeesTab
 from .payroll_tab import PayrollTab
 from .pin import ChangePinDialog, PIN_UNLOCK_SECONDS, SecurityQuestionDialog
+from .report_dialog import ReportDialog, copy_to_clipboard
 from .setup_checklist import SetupChecklistDialog
 from .timecard_tab import TimeCardTab
 from .update_dialogs import DownloadDialog, UpdateDialog
@@ -73,6 +74,8 @@ class App(tk.Tk):
         self.v_scale = tk.IntVar(value=int(self.settings.data.get("text_scale") or 100))
         self._setup_style()
         self._restore_geometry()
+        self._error_offered = False   # "Something went wrong. Report…" is offered once a session (1.10)
+        self._error_details = ""
         self.report_callback_exception = self._report_exception
         sys.excepthook = self._report_exception
 
@@ -152,6 +155,7 @@ class App(tk.Tk):
 
         self.after(2000, self._check_backup_health)
         self.after(3000, self._check_disk_space)
+        self.after(8000, self._clear_old_invoices)
         self._update_thread: threading.Thread | None = None
         self._autosave_job: str | None = None
         self.clock: timeclock.ClockServer | None = None   # the phone clock-in page, while turned on
@@ -335,6 +339,8 @@ class App(tk.Tk):
         hm.add_checkbutton(label="Check for updates at startup", variable=self.v_update_on_start,
                            command=self._toggle_update_on_start)
         hm.add_separator()
+        hm.add_command(label="Report a Problem\u2026", command=self.report_problem)
+        hm.add_separator()
         hm.add_command(label=f"About {APP_NAME}", command=self.about)
         menubar.add_cascade(label="Help", menu=hm)
         self.configure(menu=menubar)
@@ -461,19 +467,44 @@ class App(tk.Tk):
             self.welcome.pack(fill="both", expand=True)
 
     # ----- error handling
-    def _report_exception(self, exc_type, exc, tb) -> None:
-        log.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
-        if isinstance(exc, WorkbookError):
-            msg = str(exc)
-        else:
-            msg = f"{exc_type.__name__}: {exc}\n\nDetails were written to:\n{LOG_PATH}"
+    def _report_exception(self, exc_type=None, exc=None, tb=None) -> None:
+        """Tk's report_callback_exception and sys.excepthook (exc_type, exc, tb). A workbook problem the owner can
+        act on is said in a message; any other error is logged and offered as a report (1.10), in the status bar,
+        never as a pop-up over the owner's work. Nothing in here may fail: on 11/12, 11/20 and 12/7 the crash report
+        failed too, while a list was dropped down."""
+        if exc_type is None:
+            exc_type, exc, tb = sys.exc_info()
         try:
-            messagebox.showerror(f"{APP_NAME} - Error", msg, parent=self)
-        except tk.TclError:
+            log.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
+        except Exception:  # noqa: BLE001 - the error report must never raise
+            pass
+        if isinstance(exc, WorkbookError):
             try:
-                messagebox.showerror(f"{APP_NAME} - Error", msg)
-            except tk.TclError:
-                pass
+                messagebox.showerror(f"{APP_NAME} - Error", str(exc), parent=self)
+            except Exception:  # noqa: BLE001 - e.g. a list dropped down holds the grab
+                self.status(str(exc), error=True)
+            return
+        self.offer_report(exc_type, tb)
+
+    def offer_report(self, exc_type=None, tb=None) -> None:
+        """"Something went wrong. Report to Claude…" in the status bar, once a session; clicking it opens Report a
+        Problem with the error's details (its type and the TimeBooks file and line, never the values)."""
+        details = problem_report.error_details(exc_type, tb) if exc_type is not None else ""
+        if self._error_offered:
+            return
+        self._error_offered = True
+        self._error_details = details
+        try:
+            self.status("Something went wrong. Report to Claude\u2026 (click here)", error=True)
+            self.lbl_status.configure(cursor="hand2")
+            self.lbl_status.bind("<Button-1>", lambda e: self._clicked_error_offer())
+        except Exception:  # noqa: BLE001 - never raise from the error path
+            pass
+
+    def _clicked_error_offer(self) -> None:
+        self.lbl_status.unbind("<Button-1>")
+        self.lbl_status.configure(cursor="")
+        self.report_problem(error=self._error_details)
 
     # ----- status / title
     def status(self, msg: str, error: bool = False) -> None:
@@ -916,6 +947,7 @@ class App(tk.Tk):
             "company": lambda: self.nb.select(self.company_tab),
             "clear_old_copies": self.offer_clear_old_copies,
             "go_back": self.go_back,
+            "report": self.report_problem,
             "setup_checklist": self.show_setup_checklist,
         }
         action = actions[step.key]
@@ -986,6 +1018,76 @@ class App(tk.Tk):
         if b.cget("text") != want:
             b.configure(text=want)
 
+    # ----- Report a Problem (1.10; problem_report.py)
+    def report_problem(self, error: str = "") -> None:
+        """Help > Report a Problem…: make the report folder (nothing private in it), then hand it to the owner's
+        Claude or to a GitHub issue they file themselves."""
+        book = self.book
+        wb = book.path if book is not None else None
+        rid = problem_report.report_id()
+        scrub = problem_report.scrub_for(book, wb)
+        space = self._check_disk_space(again=False) if wb else None
+        facts = problem_report.base_facts(book, wb, self.v_scale.get(),
+                                          diskspace.fmt_size(space.free) if space and space.free else "")
+        facts["Report"] = rid
+        f = self.setup_facts()
+        if f.sales_on:
+            facts["TimeBooks printer"] = f"{f.printer_state} (setting: {f.printer_asked or 'not asked'})"
+            facts["Receipt pop-up"] = ("on" if f.popup_on else "off") + (
+                f", watching a printer ({'there' if f.receipt_printer_port else 'not found'})"
+                if f.receipt_printer else "") + (f"; watching stopped: {f.watch_error}" if f.watch_error else "")
+        marks = {setup_check.OK: "\u2713", setup_check.BAD: "\u2717", setup_check.UNKNOWN: "?"}
+        checklist = [(marks[r.state], r.title, r.detail) for r in setup_check.rows(f)]
+        root = problem_report.reports_root()
+        folder = problem_report.new_folder(root)
+        log_lines = problem_report.tail(LOG_PATH, problem_report.LOG_LINES)
+        update_lines = problem_report.tail(paths.settings_dir() / "update.log", problem_report.UPDATE_LINES)
+        report = problem_report.report_md(rid, facts, checklist, error=error)
+        try:
+            problem_report.write(folder, report, log_lines, update_lines, scrub)
+        except OSError as exc:
+            messagebox.showerror("Report a Problem", f"Couldn't make the report folder:\n{exc}", parent=self)
+            return
+        claude_ok = problem_report.claude_registered()
+        r = ReportDialog(self, folder, rid, claude_ok, error).show()
+        if r is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        how, what = r
+        report = problem_report.report_md(rid, facts, checklist, what=what, error=error)
+        (folder / problem_report.REPORT_MD).write_text(scrub(report), encoding="utf-8")
+        log.info("Problem report %s made (%s)", rid, how)
+        if how == "github":
+            link = problem_report.github_link(what, what, report, scrub)
+            open_file(folder)
+            webbrowser.open(link)
+            self.status(f"Report {rid}: the GitHub page is open. Sign in, drag {problem_report.LOG_TXT} onto it, "
+                        "and press Submit.")
+        else:
+            text = problem_report.prompt()
+            try:
+                link = problem_report.claude_link(folder, text)
+                if not claude_ok:
+                    raise OSError("the Claude app isn't set up for links on this PC")
+                os.startfile(link)  # type: ignore[attr-defined]  # Windows only, like the rest of claude_ok
+                self.status(f"Report {rid}: Claude is open with the report attached. Allow the folder, read the "
+                            "prompt, and press Enter.")
+            except (OSError, ValueError, AttributeError) as exc:
+                log.info("Claude link didn't open: %s", exc)
+                copy_to_clipboard(self, text)
+                open_file(folder)
+                messagebox.showinfo("Report to Claude", "The Claude app couldn't be opened from here. The prompt is "
+                                    "copied: open Claude, attach this folder, and paste.\n\n" + str(folder),
+                                    parent=self)
+        self._offer_clear_old_reports(root)
+
+    def _offer_clear_old_reports(self, root: Path) -> None:
+        old = problem_report.old_reports(root)
+        if old and messagebox.askyesno("Report a Problem", f"There are {len(old)} older report folders. Keep the "
+                                       f"newest {problem_report.KEEP} and remove the rest?", parent=self):
+            for d in old:
+                shutil.rmtree(d, ignore_errors=True)
+
     # ----- this PC: free space, the setup checklist and Home's notices (1.10)
     def _check_disk_space(self, again: bool = True) -> diskspace.Space:
         """The status bar's "drive almost full" line, checked when a workbook opens, before saves, and every 10
@@ -1020,22 +1122,40 @@ class App(tk.Tk):
         if self.book is None or self.book.path is None:
             return
         old = diskspace.old_copies(self.book.path)
+        filed = self._filed_invoices(days=0)   # receipts already answered (Done / Skipped), when room is short
         space = self._check_disk_space(again=False)
-        if not old:
+        if not old and not filed:
             messagebox.showinfo("Clear Old Copies", "There are no old copies next to the workbook to clear."
                                 + (f"\n\n{diskspace.warning(space, paths.is_portable())}"
                                    if space.level in (diskspace.LOW, diskspace.CRITICAL) else ""), parent=self)
             return
-        if not messagebox.askyesno(
-                "Clear Old Copies", f"TimeBooks keeps copies of the workbook in a folder beside it. "
-                f"{len(old)} older cop{'ies' if len(old) != 1 else 'y'} ({diskspace.fmt_size(diskspace.size_of(old))}) "
-                f"can be removed, keeping the newest {diskspace.KEEP_NEWEST}.\n\nYour backups in the backup folder "
-                "aren't touched. Remove them?", parent=self):
+        said = []
+        if old:
+            said.append(f"{len(old)} older cop{'ies' if len(old) != 1 else 'y'} of the workbook kept beside it "
+                        f"({diskspace.fmt_size(diskspace.size_of(old))}; the newest {diskspace.KEEP_NEWEST} stay)")
+        if filed:
+            said.append(f"{len(filed)} receipt PDF{'s' if len(filed) != 1 else ''} already answered "
+                        f"({diskspace.fmt_size(diskspace.size_of(filed))}; the sales are in the workbook)")
+        if not messagebox.askyesno("Clear Old Copies", "These can be removed:\n\n- " + "\n- ".join(said)
+                                   + "\n\nYour backups in the backup folder aren't touched. Remove them?",
+                                   parent=self):
             return
-        gone = diskspace.remove(old)
+        gone = diskspace.remove(old + filed)
         log.info("Cleared %s old copies next to %s", gone, self.book.path)
         self._check_disk_space(again=False)
         self.status(f"Removed {gone} old cop{'ies' if gone != 1 else 'y'}.")
+
+    def _filed_invoices(self, days: int = invoice_import.KEEP_DAYS) -> list[Path]:
+        """Receipt and invoice PDFs moved to Done / Skipped more than `days` ago (1.10)."""
+        folders = {str(paths.receipt_inbox_dir()), self.settings.invoice_dir}
+        return sorted({p for f in folders if f for p in invoice_import.old_filed(f, days)})
+
+    def _clear_old_invoices(self) -> None:
+        """At startup: Done / Skipped receipt PDFs older than 90 days go (the sales are in the workbook)."""
+        old = self._filed_invoices()
+        if old:
+            log.info("Removed %s answered receipt PDFs older than %s days", diskspace.remove(old),
+                     invoice_import.KEEP_DAYS)
 
     def setup_facts(self) -> setup_check.Facts:
         st = self.settings.data
@@ -1130,7 +1250,7 @@ class App(tk.Tk):
         open_tabs = [t for t in self.pin_tabs if not t.locked]
         left = self._pin_until - _time.monotonic()
         if open_tabs and left <= 0:
-            if self.grab_current() is not None:
+            if grab_open(self):
                 return   # a window of ours is open over the tabs (they can't be used behind it): lock when it closes
             self.lock_pin_tabs()
             self.status(f"Locked tabs locked again: {PIN_UNLOCK_SECONDS // 60} minutes since the PIN was entered.")
@@ -1624,7 +1744,7 @@ class App(tk.Tk):
         d = self.settings.data
         if not d.get("update_check_on_start", True) or d.get("last_update_check") == date.today().isoformat():
             return
-        if self.grab_current() is not None:   # a dialog (e.g. PIN) is open: try again shortly
+        if grab_open(self):   # a dialog (e.g. PIN) or a dropped-down list is open: try again shortly
             self.after(30_000, self._startup_update_check)
             return
         self.check_for_updates(quiet=True)
@@ -1834,7 +1954,14 @@ class App(tk.Tk):
                 elif self.book is not None and self.book.company.use_sales:
                     self._receipt_pending += 1
             self._inbox_step()
-            if self._asking or app_busy(self):
+            if self._asking:
+                # another receipt came in while one is being asked about: never queue it silently (1.10)
+                waiting = self._receipt_pending + len(self._inbox_ask) + len(self._inbox_busy)
+                popup = self.sales_tab.popup
+                if popup is not None and waiting != popup.waiting:
+                    popup.set_waiting(waiting)
+                return
+            if app_busy(self):
                 return
             popup = bool(self.settings.data.get("receipt_popup"))
             inbox_next = bool(self._inbox_ask) and (self.book is not None or not popup)
@@ -1852,6 +1979,7 @@ class App(tk.Tk):
             log.exception("Receipt pop-up failed")
             self.status("Receipt pop-up: something went wrong; see the log. The next receipt will ask again.",
                         error=True)
+            self.after(4000, lambda e=sys.exc_info(): self.offer_report(e[0], e[2]))
         finally:
             if asking:
                 self._asking = False
@@ -1871,6 +1999,10 @@ class App(tk.Tk):
         self._inbox_ask.clear()
         if self.settings.data.get("timebooks_printer") != "done" or not receipt_printer.available():
             return
+        if not self.settings.data.get("invoice_dir"):
+            # set up before 1.10: the invoice folder was still Downloads, where no invoice is saved; use the printer's
+            self.settings.invoice_dir = paths.receipt_inbox_dir()
+            self.settings.save()
         self._inbox = receipt_inbox.Inbox(paths.receipt_inbox_dir())
         # the one being asked about now (setup can finish under its pop-up) mustn't be asked about twice
         self._inbox_ask.extend(p for p in self._inbox.files(receipt_inbox.PRINTED) if p != self._inbox_current)
@@ -1905,10 +2037,10 @@ class App(tk.Tk):
                 receipt_printer.print_pdf(path, printer)
                 results.put((path, None))
             except receipt_printer.PrintError as exc:
-                log.warning("Receipt %s didn't print: %s", path.name, exc)
+                log.warning('Receipt "%s" didn\'t print on "%s": %s', path.name, printer, exc)
                 results.put((path, str(exc)))
             except Exception:  # noqa: BLE001 - say so in the window, don't die quietly on a thread
-                log.exception("Printing receipt %s failed", path.name)
+                log.exception('Printing receipt "%s" failed', path.name)
                 results.put((path, "something went wrong; see the log."))
 
         threading.Thread(target=run, name="receipt-print", daemon=True).start()
@@ -1928,7 +2060,7 @@ class App(tk.Tk):
                 continue
             printed = receipt_inbox.Inbox.mark(path, receipt_inbox.PRINTED)
             if printed is None:
-                log.warning("Receipt %s printed but stays marked waiting: it may print again next time", path.name)
+                log.warning('Receipt "%s" printed but stays marked waiting: it may print again next time', path.name)
             self._inbox_ask.append(printed or path)
         if self._inbox is not None:
             path = self._inbox.take_incoming()
@@ -1936,10 +2068,13 @@ class App(tk.Tk):
                 self._forward(path)
 
     def _ask_inbox(self, path: Path) -> None:
-        """"Save this sale?" for a receipt that's on paper, filled in from it; deleted once answered."""
+        """"Save this sale?" for a receipt that's on paper, filled in from it; moved to Done or Skipped once
+        answered (1.10: kept for 90 days, no longer deleted)."""
         book = self.book
+        folders = [str(paths.receipt_inbox_dir())]
         if not self.settings.data.get("receipt_popup") or book is None or not book.company.use_sales:
-            receipt_inbox.Inbox.remove(path)   # on paper already, and nobody asked for the pop-up
+            invoice_import.file_away(path, folders, saved=False)   # on paper already, and nobody asked for it
+            log.info('Receipt "%s" moved to Skipped: the receipt pop-up is off', path.name)
             return
         self._inbox_current = path
         try:
@@ -1951,7 +2086,11 @@ class App(tk.Tk):
         elif outcome == "wrong_year":
             receipt_inbox.Inbox.mark(path, receipt_inbox.KEPT)
         else:
-            receipt_inbox.Inbox.remove(path)
+            moved = invoice_import.file_away(path, folders, saved=outcome == "saved")
+            if moved is not None:
+                log.info('Receipt "%s" moved to %s', path.name, moved.parent.name)
+            else:
+                receipt_inbox.Inbox.remove(path)   # couldn't be moved: never asked about twice
 
     def _offer_timebooks_printer(self) -> None:
         """Once per PC: offer to set up the TimeBooks printer, and to set it up again when it has gone or moved (a
@@ -2058,6 +2197,9 @@ class App(tk.Tk):
         elif kind == "code" and value == 0 and self.timebooks_printer_state() == "ok":
             ok = True
             self.settings.data["timebooks_printer"] = "done"
+            # saved invoices (Edge's Ctrl+S) go beside the printer's receipts, so the pop-up finds them (1.10; it
+            # defaulted to Downloads, where no invoice was ever saved)
+            self.settings.invoice_dir = paths.receipt_inbox_dir()
             self.settings.save()
             self.start_receipt_watch()
             log.info("TimeBooks printer set up, saving to %s", paths.receipt_inbox_dir())

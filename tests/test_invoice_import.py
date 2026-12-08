@@ -172,32 +172,97 @@ class PdfTests(unittest.TestCase):
             self.assertEqual((f.number, f.total, f.source), ("I005101", D("371.25"), "ReportViewer.pdf"))
             self.assertIsNone(ii.read_invoice(Path(d) / "missing.pdf"))
 
-    def test_discard_deletes_only_from_the_invoice_folder(self):
+
+def _text_pdf(path: Path) -> Path:
+    """Like Edge's Ctrl+S of the invoice (WorkFile.pdf): the invoice with its own text."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+    c = canvas.Canvas(str(path), pagesize=letter)
+    y = 750
+    for ln in READING_ORDER:
+        c.drawString(40, y, ln)
+        y -= 18
+        if y < 40:
+            c.showPage()
+            y = 750
+    c.save()
+    return path
+
+
+def _paths_only_pdf(path: Path) -> Path:
+    """Like the TimeBooks printer's capture (printed <stamp>.pdf): drawn, no text, no fonts, no images."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+    c = canvas.Canvas(str(path), pagesize=letter)
+    for i in range(40):
+        c.line(40, 750 - i * 15, 300 + (i * 7) % 200, 750 - i * 15)
+    c.save()
+    return path
+
+
+class FillFromTheInvoiceTests(unittest.TestCase):
+    """1.10 item 13: the pop-up never filled a sale (12/7): the printer's capture has no text."""
+
+    def test_text_pdf_fills_every_field(self):
         with tempfile.TemporaryDirectory() as d:
-            folder, other = Path(d) / "invoices", Path(d) / "desktop"
+            f, how = ii.read_any(_text_pdf(Path(d) / "WorkFile.pdf"))
+            self.assertEqual(how, ii.TEXT)
+            s = ii.to_sale(f, "S00001", _shop())
+            self.assertEqual((s.number, s.customer, s.amount + s.sales_tax), ("I005101", "Richard Berry",
+                                                                             D("371.25")))
+            self.assertEqual(ii.filled_message(how, Path("WorkFile.pdf")), "Filled from WorkFile.pdf. Check it, "
+                             "then save.")
+
+    def test_paths_only_pdf_goes_to_ocr(self):
+        from unittest import mock
+        from timecard import receipts_ocr
+        with tempfile.TemporaryDirectory() as d:
+            capture = _paths_only_pdf(Path(d) / "printed 20261207-171341-000000.pdf")
+            self.assertEqual(receipts_ocr.pdf_text_lines(capture), [])
+            result = mock.Mock(text_lines=READING_ORDER)
+            with mock.patch.object(receipts_ocr, "ocr_image", return_value=result) as ocr:
+                f, how = ii.read_any(capture)
+            ocr.assert_called_once()
+            self.assertEqual((how, f.number), (ii.OCR, "I005101"))
+            self.assertIn("check the numbers", ii.filled_message(how, capture))
+            with mock.patch.object(receipts_ocr, "ocr_image",
+                                   side_effect=receipts_ocr.OcrUnavailableError("no Windows OCR")):
+                self.assertEqual(ii.read_any(capture), (None, ii.NONE))
+            self.assertEqual(ii.filled_message(ii.NONE, capture), "Couldn't read this invoice. Type it in.")
+
+    def test_a_fresh_saved_invoice_beats_the_capture_never_an_old_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            capture = _paths_only_pdf(folder / "printed 20261207-171341-000000.pdf")
+            work = _text_pdf(folder / "WorkFile (1).pdf")
+            now = time.time()
+            self.assertEqual(ii.choose(capture, folder, now=now), work)
+            self.assertEqual(ii.choose(capture, folder, now=now, used={(str(work), work.stat().st_mtime)}), capture)
+            os.utime(work, (now - ii.RECENT_SECONDS - 60,) * 2)
+            self.assertEqual(ii.choose(capture, folder, now=now), capture)   # an older invoice is never used
+            self.assertIsNone(ii.choose(None, folder, now=now))
+
+    def test_kept_in_done_or_skipped_and_cleared_later(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder, other = Path(d) / "Invoices", Path(d) / "Desktop"
             folder.mkdir()
             other.mkdir()
-            mine, theirs = folder / "a.pdf", other / "b.pdf"
-            mine.write_bytes(b"%PDF")
-            theirs.write_bytes(b"%PDF")
-            self.assertTrue(ii.discard(mine, folder))
-            self.assertFalse(mine.exists())
-            self.assertFalse(ii.discard(theirs, folder))        # picked from elsewhere: left alone
-            self.assertTrue(theirs.exists())
-            self.assertFalse(ii.discard(mine, folder))          # already gone: no error
-            self.assertFalse(ii.discard(theirs, ""))            # no invoice folder set
-
-    def test_newest_pdf(self):
-        with tempfile.TemporaryDirectory() as d:
+            a = folder / "printed 20261207-171341-000000.pdf"
+            a.write_bytes(b"%PDF")
+            done = ii.file_away(a, [folder], saved=True)
+            self.assertEqual(done, folder / ii.DONE / "20261207-171341-000000.pdf")
+            b = folder / "WorkFile.pdf"
+            b.write_bytes(b"%PDF")
+            self.assertEqual(ii.file_away(b, [folder], saved=False), folder / ii.SKIPPED / "WorkFile.pdf")
+            b.write_bytes(b"%PDF")
+            self.assertEqual(ii.file_away(b, [folder], saved=False).name, "WorkFile (2).pdf")
+            elsewhere = other / "x.pdf"
+            elsewhere.write_bytes(b"%PDF")
+            self.assertIsNone(ii.file_away(elsewhere, [folder], saved=True))   # picked from elsewhere: left alone
+            self.assertTrue(elsewhere.exists())
             now = time.time()
-            for name, age in (("old.pdf", 3600), ("a.pdf", 300), ("b.pdf", 60), ("note.txt", 1)):
-                p = Path(d) / name
-                p.write_bytes(b"%PDF")
-                os.utime(p, (now - age, now - age))
-            self.assertEqual(ii.newest_pdf(d, now=now).name, "b.pdf")
-            self.assertIsNone(ii.newest_pdf(d, within=30, now=now))
-            self.assertIsNone(ii.newest_pdf(Path(d) / "nowhere", now=now))
-
+            self.assertEqual(ii.old_filed(folder, now=now), [])
+            self.assertEqual(len(ii.old_filed(folder, now=now + 91 * 86400)), 3)
 
 if __name__ == "__main__":
     unittest.main()

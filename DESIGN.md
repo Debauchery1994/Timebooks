@@ -840,3 +840,84 @@ stored (collect W-9s).
   release. TimeBooks and Setup never add a Windows Defender exclusion; the owner adds one by hand if needed.
 - After an update, a portable copy removes the installer it downloaded into Data\Updates (this version or older)
   once the new version is running (found 12/7: 57 MB left on a 124 MB drive).
+
+## 1.10: Report a Problem (to Claude, or on GitHub)
+- **Help > Report a Problem…** (also Settings > This computer; `problem_report.py`, `ui/report_dialog.py`). TimeBooks
+  makes a new folder `Reports\<date> <time>` (portable: `Data\Reports`; installed: `%APPDATA%\TimeBooks\Reports`)
+  with `report.md` (versions, text size, features on, the TimeBooks printer and receipt pop-up state, the setup
+  checklist, workbook schema and size, free space; the report ID; what the person typed; the error, if one started
+  it), `timebooks-log.txt` (the last 500 lines of app.log) and `update-log.txt` (the last 100 of update.log, which
+  Setup now writes beside the settings). The dialog says what's in it in plain words, asks for one line about what
+  went wrong, and offers **Report to Claude**, **Report on GitHub** and Cancel (Cancel removes the folder).
+- **Report to Claude** opens `claude://cowork/new?q=…&folder=…&file=…` (only the report folder; file = report.md;
+  q = the prompt asking for `Claude-report.md` in that folder and a Claude Doc "TimeBooks problem report – <date>").
+  Claude asks the owner to allow the folder; nothing is sent until they press Enter. When the link can't be opened
+  (no Claude app, `claude://` not registered), the prompt is copied, the folder opened, and the owner is told to
+  open Claude, attach the folder and paste. Report on GitHub then comes first.
+- **Report on GitHub** first says "GitHub issues are public. Anyone can read what you post.", then opens
+  `github.com/Debauchery1994/Timebooks/issues/new` with title "Problem report: <their line>", their line and
+  report.md (never the logs) in the body, label `problem-report`, under 6,000 characters (the report is cut, never
+  their words), and the report folder beside it to drag timebooks-log.txt in after looking at it. They sign in and
+  press Submit themselves. The issue template `.github/ISSUE_TEMPLATE/problem-report.md` has the same headings.
+- **Never in any file or link** (`Scrub`, tested with a workbook full of them): pay rates or amounts, tax IDs, bank
+  numbers, the clock-in code, the PIN or its hash, the security answer, names of employees, customers, vendors,
+  accounts or the company; IP addresses. The Windows user folder becomes `%USERPROFILE%`, the workbook's folder
+  `<workbook folder>`, its name `<workbook>.xlsx`. Dates, times, receipt stamps, versions and report IDs stay. The
+  workbook's folder and the Data folder are never attached. TimeBooks signs in to nothing and holds no tokens.
+- **Report ID**: date + 4 letters (`20261207-ABCD`), in the dialog and report.md, so a Claude Doc, an issue and the
+  fix's commit can name the same report. The newest 10 report folders are kept; the rest are offered for removal.
+- **When something breaks**: an error TimeBooks didn't expect (Tk's report_callback_exception, sys.excepthook, the
+  receipt pop-up's loop) is logged and shows one red status line, "Something went wrong. Report to Claude… (click
+  here)", once a session, opening the dialog with the error's type and TimeBooks file and line (never its values).
+  No pop-up over the owner's work. A workbook problem the owner can act on still gets its message.
+- **When TimeBooks itself is gone**: running TimeBooks-Setup.exe again finds an installed or portable copy whose
+  TimeBooks.exe is missing (`installer.broken_copies`) and shows a box at the top: Repair (install below), Go Back to
+  the Previous Version (when one is kept), Report to Claude / Report on GitHub (`installer.broken_report`, the same
+  files with what Setup can see).
+- **Release gate**: the timebooks-release skill reads open `problem-report` issues before a release; each is fixed
+  or written down as left for later.
+
+## 1.10: Receipt pop-up always shows
+- On 12/7 (1.9.0) "Save this sale?" was created but never shown: a hidden window, and later receipts queued behind it.
+  The pop-up is no longer tied to the main window (`ModalDialog(transient=False)`: a transient window is hidden with
+  a minimized or hidden parent). When it opens: deiconify, lift, focus, and topmost for 1.5 seconds (then off) so it
+  comes up over Edge. 0.8 seconds later, if Windows still has it hidden, it's shown again and that's logged.
+- A receipt printed while one is open brings the open one to the front and shows "2 more receipts waiting" on it,
+  rather than queueing silently.
+- Checked by hand on the shop PC (timebooks-ui-checker can't minimize Edge): open the pop-up with the main window
+  minimized and with Edge in front; it must show both times.
+
+## 1.10: Fill the sale from the invoice
+- The TimeBooks printer's capture ("printed <stamp>.pdf", Edge > Microsoft Print to PDF) has no text: its letters
+  are drawn as lines. So the pop-up never filled a sale (checked 12/7). `invoice_import.read_any`: a PDF with text is
+  read exactly; one without is rendered and read with Windows OCR (`receipts_ocr.ocr_image`), and the form says to
+  check the numbers.
+- `invoice_import.choose`: a text PDF saved in the invoice folder in the last 10 minutes (Edge's Ctrl+S: WorkFile.pdf,
+  WorkFile (1).pdf…) beats the capture; never an older one, never one that already filled a pop-up, never the
+  printer's own files.
+- The form says which: "Filled from WorkFile.pdf", "Read from the printed receipt (check the numbers)" or "Couldn't
+  read this invoice. Type it in."
+- PDFs are kept, no longer deleted: once the form closes they're moved into `Done` (saved) or `Skipped` beside them
+  (the capture loses its "printed " prefix). They're removed after 90 days at startup, or sooner with Clear Old
+  Copies when the drive is short of room. This replaces the 2026-12-04 "delete once read" rule.
+- The invoice folder setting defaulted to Downloads; setting up the TimeBooks printer now sets it to the printer's
+  own folder (Data\Invoices), so a Ctrl+S there is found.
+
+## 1.10: Log every receipt step
+- Each step is logged with the file's name in quotes: captured "waiting <stamp>.pdf" (size), renamed, sent to the
+  receipt printer (print job number, pages), pop-up shown, filled from (file; its text, OCR or nothing readable),
+  saved as sale <SaleID> / skipped / closed without saving, moved to Done or Skipped. Failures with the reason:
+  incoming.pdf still being written after 30 seconds (once), didn't print (with the printer), couldn't be renamed.
+  On 12/7 "...: waiting <stamp>.pdf" was read as "stuck"; the quotes make the name a name.
+- Item 6's Home warning uses the watcher's own error rather than reading the log back.
+
+## 1.10: Smaller fixes found 12/7
+- **KeyError 'popdown'**: `grab_current()` raises while a combobox's list is dropped down. `ui.common.grab_open`
+  treats that as a grab; the PIN's 20-minute check, the startup update check and `app_busy` use it. The error
+  report itself can no longer fail (it catches everything and falls back to the status line).
+- **Installer left on the drive**: a portable copy removes `Data\Updates\TimeBooks-Setup-*.exe` for this version or
+  older once the new version is running.
+- **Autosave named the program**: `paths.app_dir()` resolved TimeBooks.exe itself, which Windows refuses while Defender
+  is removing it ([Errno 22]); it now resolves only the folder, once, so saving never touches the exe.
+- **Defender**: 1.10.0 should be submitted to Microsoft as a false positive before release (owner, by hand:
+  https://www.microsoft.com/wdsi/filesubmission). Items 3 and 10 take away the PowerShell setup and add Go Back.

@@ -14,8 +14,19 @@ What's read, by its printed label (the layout of the 2026 invoices: "Invoice I00
   * paid by: the PAYMENTS table's method (cash, check, any card = Card; something else or a mix = Other)
   * the date is the payment date (cash basis), else the invoice date
   * the vehicle (and VIN, when printed) and the R/O number go in the note
-  * the PDF is deleted from the invoice folder once read (owner, 2026-12-04): the sale is in the workbook, and the
-    billing software can print the invoice again if a copy is ever needed
+  * 1.10: the PDF is no longer deleted once read. It's moved to Done (saved) or Skipped beside it, and those are
+    cleared after KEEP_DAYS or when the drive is short of room (diskspace.py): on 12/7 the pop-up had never once
+    filled a sale, and the PDFs that would have shown why were gone
+
+1.10, where the figures come from (`read_any`, `choose`):
+
+  * the TimeBooks printer's own capture ("printed <stamp>.pdf") has no text at all (Edge prints every letter as
+    lines), so it is rendered and read with Windows OCR; the form then says to check the numbers
+  * a PDF with text (Edge's Ctrl+S of the invoice: ALLDATA always names it WorkFile.pdf, then WorkFile (1).pdf, ...)
+    is read exactly, and when one was saved in the invoice folder in the last few minutes it's used instead of
+    the capture. Never one older than that
+  * the form says which it was: "Filled from WorkFile.pdf", "Read from the printed receipt (check the numbers)" or
+    "Couldn't read this invoice. Type it in."
 
 The text inside a PDF isn't always in reading order, so each figure is found by its label whether the amount is on
 the same line, the next line, or in a column of amounts after a column of labels. Nothing here is trusted blindly:
@@ -38,6 +49,10 @@ from .models import Company, Sale
 
 log = logging.getLogger(__name__)
 RECENT_SECONDS = 10 * 60   # a PDF saved this recently is taken to be the receipt just printed
+KEEP_DAYS = 90             # Done / Skipped invoice PDFs are cleared after this long
+DONE, SKIPPED = "Done", "Skipped"
+TEXT, OCR, NONE = "text", "ocr", ""          # how an invoice was read
+_INBOX_PREFIXES = ("incoming", "waiting ", "printed ", "kept ")   # the TimeBooks printer's own files
 
 _AMOUNT = r"\$?\s*(-?[\d,]+\.\d{2})"
 _DATE = r"(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})"
@@ -219,27 +234,93 @@ def read_invoice(path: str | os.PathLike) -> InvoiceFields | None:
     return f if f.found else None
 
 
-def discard(path: str | os.PathLike, folder: str | os.PathLike) -> bool:
-    """Delete an invoice PDF once it has been read, if it's in the invoice folder (owner's decision: the figures are
-    in the workbook, and the billing software can always print the invoice again, so copies aren't kept). A PDF
-    picked from anywhere else is left alone. True when it was deleted."""
-    p = Path(path)
+def read_any(path: str | os.PathLike) -> tuple[InvoiceFields | None, str]:
+    """(the invoice's fields, how they were read: TEXT, OCR or NONE). Text first; a PDF with no text (the TimeBooks
+    printer's capture) is rendered and read with Windows OCR. Never raises for a bad or unreadable file."""
+    f = read_invoice(path)
+    if f is not None:
+        return f, TEXT
+    if receipts_ocr.pdf_text_lines(path):   # it has text, just not an invoice's
+        return None, NONE
     try:
-        if not folder or p.resolve().parent != Path(folder).resolve():
-            return False
-        p.unlink()
-        return True
-    except OSError:
-        log.warning("Could not delete the invoice PDF %s", p, exc_info=True)
-        return False
+        lines = receipts_ocr.ocr_image(path).text_lines
+    except receipts_ocr.ReceiptReadError as exc:   # no Windows OCR here, or a damaged file
+        log.info("Invoice %s couldn't be read with OCR: %s", Path(path).name, exc)
+        return None, NONE
+    except Exception:  # noqa: BLE001 - OCR is Windows' code: a failure means "type it in", never a crash
+        log.exception("Reading invoice %s with OCR failed", Path(path).name)
+        return None, NONE
+    f = parse_invoice(lines)
+    f.source = Path(path).name
+    return (f, OCR) if f.found else (None, NONE)
 
 
-def newest_pdf(folder: str | os.PathLike, within: float = RECENT_SECONDS, now: float | None = None) -> Path | None:
-    """The PDF most recently saved in `folder` in the last `within` seconds, or None."""
+def is_inbox_file(path: str | os.PathLike) -> bool:
+    """One of the TimeBooks printer's own files (incoming / waiting / printed / kept), not a saved invoice."""
+    return Path(path).name.lower().startswith(_INBOX_PREFIXES)
+
+
+def choose(capture: Path | None, folder: str | os.PathLike, now: float | None = None,
+           used: set | None = None) -> Path | None:
+    """The PDF to fill "Save this sale?" from: a PDF with text saved in the invoice folder in the last RECENT_SECONDS
+    (Edge's Ctrl+S, WorkFile.pdf) beats the printer's capture; else the capture. Never an older invoice, never one
+    already used (`used`: (path, mtime) pairs), never the TimeBooks printer's other files."""
     now = time.time() if now is None else now
     try:
-        pdfs = [(p.stat().st_mtime, p) for p in Path(folder).iterdir() if p.suffix.lower() == ".pdf" and p.is_file()]
+        found = [(p.stat().st_mtime, p) for p in Path(folder).iterdir()
+                 if p.is_file() and p.suffix.lower() == ".pdf" and not is_inbox_file(p)] if folder else []
     except OSError:
+        found = []
+    for mtime, p in sorted(found, reverse=True):
+        if now - mtime > RECENT_SECONDS:
+            break
+        if used is not None and (str(p), mtime) in used:
+            continue
+        if receipts_ocr.pdf_text_lines(p):
+            return p
+    return capture
+
+
+def filled_message(how: str, path: Path | None) -> str:
+    """What the pop-up says about where its figures came from."""
+    if how == TEXT and path is not None:
+        return f"Filled from {path.name}. Check it, then save."
+    if how == OCR:
+        return "Read from the printed receipt (check the numbers), then save."
+    return "Couldn't read this invoice. Type it in."
+
+
+def file_away(path: str | os.PathLike, folders: list[str | os.PathLike], saved: bool) -> Path | None:
+    """Move an invoice PDF that filled the form into Done (saved) or Skipped beside it, once the form has closed. Only
+    a PDF in one of `folders` (the invoice folder, the TimeBooks printer's inbox); one picked from anywhere else is
+    left alone. The new path, or None when it was left where it is."""
+    p = Path(path)
+    try:
+        here = p.resolve().parent
+        if not any(f and here == Path(f).resolve() for f in folders) or not p.is_file():
+            return None
+        dest_dir = here / (DONE if saved else SKIPPED)
+        dest_dir.mkdir(exist_ok=True)
+        name = p.name.split(" ", 1)[1] if is_inbox_file(p) and " " in p.name else p.name   # "printed <stamp>"
+        dest, n = dest_dir / name, 1
+        while dest.exists():
+            n += 1
+            dest = dest_dir / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        os.replace(p, dest)
+        return dest
+    except OSError:
+        log.warning("Could not move the invoice PDF %s", p, exc_info=True)
         return None
-    recent = [(t, p) for t, p in pdfs if now - t <= within]
-    return max(recent)[1] if recent else None
+
+
+def old_filed(folder: str | os.PathLike, days: int = KEEP_DAYS, now: float | None = None) -> list[Path]:
+    """Done / Skipped invoice PDFs older than `days` (all of them with days=0): what can be cleared."""
+    now = time.time() if now is None else now
+    out = []
+    for sub in (DONE, SKIPPED):
+        d = Path(folder) / sub
+        try:
+            out += [p for p in d.iterdir() if p.is_file() and now - p.stat().st_mtime > days * 86400]
+        except OSError:
+            continue
+    return sorted(out)

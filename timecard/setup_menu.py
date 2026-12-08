@@ -33,7 +33,7 @@ NEEDS_INSTALLED = "installed"      # the installed or portable app, not a run fr
 class Step:
     key: str                  # what App runs for it (App.SETTINGS_ACTIONS)
     label: str
-    tab: str = ""             # lock key of the tab it belongs to ("" = not behind the PIN; "company" = Company Settings)
+    tab: str = ""             # lock key of its tab ("" = not behind the PIN; "company" = Company Settings)
     feature: str = ""         # Company switch that must be on ("" = always)
     needs: str = ""           # NEEDS_WINDOWS / NEEDS_INSTALLED / ""
     book: bool = True         # needs an open workbook
@@ -76,6 +76,7 @@ GROUPS: tuple[tuple[str, tuple[Step, ...]], ...] = (
         Step("output_folder", "Open Output Folder"),
         Step("setup_checklist", "Setup Checklist…", book=False),
         Step("go_back", "Go Back to the Previous Version…", needs=NEEDS_INSTALLED, book=False),
+        Step("report", "Report a Problem…", book=False),
     )),
     ("Company", (
         Step("company", "Company Settings…", tab="company"),

@@ -151,5 +151,30 @@ class BackupTests(unittest.TestCase):
         self.assertIn(home / "Google Drive" / "My Drive", found)
 
 
+
+class AppDirTests(unittest.TestCase):
+    """1.10: autosave failed with "[Errno 22] Invalid argument: '...TimeBooks.exe'" while Windows Defender held the
+    exe: app_dir() resolved the exe file itself. Now only its folder, once."""
+
+    def test_only_the_folder_is_resolved_and_kept(self):
+        import sys
+        from timecard import paths as p
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(p, "_app_dir", None), \
+                mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "executable", str(Path(d) / "TimeBooks.exe")):
+            seen = []
+            real = Path.resolve
+
+            def watch(self, *a, **k):
+                seen.append(self.name)
+                return real(self, *a, **k)
+
+            with mock.patch.object(Path, "resolve", watch):
+                first = p.app_dir()
+            self.assertEqual(first, Path(d).resolve())
+            self.assertNotIn("TimeBooks.exe", seen)          # the exe file is never touched
+            with mock.patch.object(sys, "executable", "/elsewhere/TimeBooks.exe"):
+                self.assertEqual(p.app_dir(), first)          # worked out once
+
 if __name__ == "__main__":
     unittest.main()

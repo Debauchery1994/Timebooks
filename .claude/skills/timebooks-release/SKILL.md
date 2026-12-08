@@ -20,6 +20,10 @@ the PC). Tags have no "v" (`1.8.0`). Releases go from `main`.
 - [ ] **Commits:** `git status` clean; every change is committed; `git log <last tag>..HEAD --oneline` is the release.
 - [ ] **Tests:** `.venv\Scripts\python tests\run.py --all`, all pass, no warnings.
 - [ ] **Version:** patch (1.8.1) for fixes only, minor (1.9.0) for new features. Ask if unclear.
+- [ ] **Problem reports (1.10):** the open GitHub issues labelled `problem-report` (filed from Help > Report a
+      Problem, or by hand with the issue template) are read: each is fixed in this release (name its report ID in
+      the fix's commit) or written down as left for later, with the owner's say-so. Without `gh`, ask the owner to
+      open https://github.com/Debauchery1994/Timebooks/issues?q=is%3Aopen+label%3Aproblem-report and paste them.
 
 If any box can't be ticked, stop and tell the owner which one and why; don't push.
 

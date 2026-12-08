@@ -395,7 +395,8 @@ def print_pdf(path: str | os.PathLike, printer: str, output: str | None = None) 
     started = False
     try:
         doc = DOCINFOW(ctypes.sizeof(DOCINFOW), DOC_NAME, output, None, 0)
-        if gdi.StartDocW(dc, ctypes.byref(doc)) <= 0:
+        job = gdi.StartDocW(dc, ctypes.byref(doc))   # the print job's number
+        if job <= 0:
             raise PrintError(f"The printer \"{printer}\" wouldn't start printing "
                              f"(Windows error {ctypes.get_last_error()}).")
         started = True
@@ -429,6 +430,8 @@ def print_pdf(path: str | os.PathLike, printer: str, output: str | None = None) 
         if gdi.EndDoc(dc) <= 0:
             raise PrintError(f"The printer \"{printer}\" wouldn't finish printing.")
         started = False
+        log.info('Receipt "%s" sent to "%s" (print job %s, %s page%s)', Path(path).name, printer, job, pages,
+                 "s" if pages != 1 else "")
         return pages
     finally:
         if started:

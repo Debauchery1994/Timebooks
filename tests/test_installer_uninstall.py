@@ -203,5 +203,33 @@ class OpenWhileUninstallingTests(unittest.TestCase):
             installer.uninstall()
         self.assertFalse(kept.exists())
 
+
+class BrokenCopyTests(unittest.TestCase):
+    """1.10: Setup notices a copy whose TimeBooks.exe is gone and can report it."""
+
+    setUp = UninstallTests.setUp
+
+    def test_finds_a_broken_installed_or_portable_copy(self) -> None:
+        self.assertEqual(installer.broken_copies(drives=[]), [])
+        (self.install_dir / "TimeBooks.exe").unlink()
+        usb = self.root / "USB"
+        portable = usb / installer.paths.PORTABLE_FOLDER
+        (portable / "_internal").mkdir(parents=True)
+        (portable / installer.paths.PORTABLE_MARKER).write_text("x")
+        self.assertEqual(installer.broken_copies(drives=[str(usb)]), [(self.install_dir, False), (portable, True)])
+
+    def test_report_from_setup(self) -> None:
+        portable = self.root / "USB" / installer.paths.PORTABLE_FOLDER
+        (portable / "_internal").mkdir(parents=True)
+        (portable / installer.paths.PORTABLE_MARKER).write_text("x")
+        settings = installer.paths.portable_data_dir(portable) / "Settings"
+        settings.mkdir(parents=True)
+        (settings / "update.log").write_text("2026-12-07 17:05:00 Updated to 1.9.0\n", encoding="utf-8")
+        out, rid, text = installer.broken_report(portable, True)
+        self.assertEqual(out.parent, installer.paths.portable_data_dir(portable) / "Reports")
+        self.assertIn(rid, text)
+        self.assertIn("TimeBooks.exe is missing", (out / "report.md").read_text(encoding="utf-8"))
+        self.assertIn("Updated to 1.9.0", (out / "update-log.txt").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

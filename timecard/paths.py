@@ -31,11 +31,24 @@ _REL_PREFIX = "portable:"
 _migrated = False
 
 
+_app_dir: Path | None = None
+
+
 def app_dir() -> Path:
-    """Folder holding TimeBooks.exe (frozen) or the project root (running from source)."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    """Folder holding TimeBooks.exe (frozen) or the project root (running from source). Worked out once: it never
+    changes while TimeBooks runs. Only the folder is resolved, never the exe file itself: on 12/7 an autosave failed
+    with "[Errno 22] Invalid argument: '...\\TimeBooks.exe'" while Windows Defender held that file (1.10)."""
+    global _app_dir
+    if _app_dir is None:
+        if getattr(sys, "frozen", False):
+            folder = Path(sys.executable).parent
+            try:
+                _app_dir = folder.resolve()
+            except OSError:
+                _app_dir = folder.absolute()
+        else:
+            _app_dir = Path(__file__).resolve().parent.parent
+    return _app_dir
 
 
 def is_portable(base: Path | None = None) -> bool:

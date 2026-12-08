@@ -11,11 +11,11 @@ from typing import TYPE_CHECKING, Callable
 
 from ..calc import ZERO
 from .. import (
-    alldata_import, calc, invoice_import, money, paths, receipt_inbox, receipt_printer, receipt_watch, sales,
+    alldata_import, calc, invoice_import, money, paths, receipt_printer, receipt_watch, sales,
 )
 from ..models import Sale
 from .common import (
-    F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, open_file, parse_date, parse_money, scaled, style_tree,
+    F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, log, open_file, parse_date, parse_money, scaled, style_tree,
 )
 from .dialogs import PeriodDialog
 from .pin import PinLockable
@@ -42,14 +42,45 @@ class SaleDialog(ModalDialog):
         self.from_receipt, self.private = from_receipt, private
         self.invoice_dir, self.source = invoice_dir, sale.source
         self.read_pdfs: list[Path] = []   # invoice PDFs read into the form: the caller deletes them once it's closed
-        super().__init__(master, "Save this sale?" if from_receipt else "Sale")
+        self.v_waiting = tk.StringVar()   # "2 more receipts waiting" (1.10)
+        self.waiting = 0
+        # the pop-up isn't tied to the main window (a transient window is hidden with a minimized or hidden parent:
+        # on 12/7 it was made but never shown), so it shows over Edge with TimeBooks minimized or behind
+        super().__init__(master, "Save this sale?" if from_receipt else "Sale", transient=not from_receipt)
         if fill_from is not None:
             self.fill_from(fill_from)
         if from_receipt:
-            self.attributes("-topmost", True)
+            self.bring_to_front()
+            self.after(800, self._still_shown)
+
+    def bring_to_front(self) -> None:
+        """Show it over everything: deiconify, lift, focus, and topmost just long enough to come up over the browser
+        (then off, so it can be moved behind other windows like any other)."""
+        try:
+            self.deiconify()
             self.lift()
+            self.attributes("-topmost", True)
             self.focus_force()
             (self.initial_focus or self).focus_set()
+            self.after(1500, lambda: self.winfo_exists() and self.attributes("-topmost", False))
+        except tk.TclError:   # closed meanwhile
+            pass
+
+    def _still_shown(self) -> None:
+        """A check after it's drawn: if Windows still has it hidden, show it again (and say so in the log)."""
+        try:
+            if self.winfo_exists() and not self.winfo_viewable():
+                log.warning("Receipt pop-up was hidden after opening; showing it again")
+                self.bring_to_front()
+        except tk.TclError:
+            pass
+
+    def set_waiting(self, n: int) -> None:
+        """More receipts came in while this one is open: say how many, and bring it to the front."""
+        self.waiting = n
+        self.v_waiting.set(f"{n} more receipt{'s' if n != 1 else ''} waiting" if n > 0 else "")
+        if n > 0:
+            self.bring_to_front()
 
     def buttons(self, frame) -> None:
         if not self.from_receipt:
@@ -64,6 +95,10 @@ class SaleDialog(ModalDialog):
         self.v_filled = tk.StringVar()
         self.v_card = tk.StringVar()
         self.card_fee = self.book.company.card_fee_percent if self.from_receipt else 0
+        if self.from_receipt:   # receipts printed while this one is open (1.10): never queued silently
+            ttk.Label(f, textvariable=self.v_waiting, style="Bold.TLabel").grid(row=r, column=0, columnspan=3,
+                                                                                sticky="w")
+            r += 1
         if self.card_fee:   # big, so it can be read out (or turned toward the customer) before they pay
             ttk.Label(f, textvariable=self.v_card, font=F("big")).grid(row=r, column=0, columnspan=3, sticky="w")
             ttk.Label(f, text=f"Paying by credit card? That's the total plus the {self.card_fee:g}% card fee. "
@@ -124,13 +159,15 @@ class SaleDialog(ModalDialog):
             self.fill_from(Path(path))
 
     def fill_from(self, path: Path) -> None:
-        """Put the invoice's figures in the form (nothing is saved until Save). The PDF is noted in read_pdfs; the
-        caller deletes it once the form is closed (never before: Save can still be refused)."""
-        f = invoice_import.read_invoice(path)
-        # a receipt from the TimeBooks printer has the inbox's own file name: call it what it is
-        what = "the printed receipt" if path.name.startswith(receipt_inbox.PRINTED + " ") else path.name
+        """Put the invoice's figures in the form (nothing is saved until Save): read from its text, or with Windows
+        OCR when it has none (the TimeBooks printer's capture, 1.10). The PDF is noted in read_pdfs; the caller files
+        it in Done or Skipped once the form is closed (never before: Save can still be refused)."""
+        f, how = invoice_import.read_any(path)
+        log.info('Receipt pop-up filled from "%s": %s', path.name, {"text": "its text", "ocr": "OCR"}.get(
+            how, "nothing readable"))
+        self.read_pdfs.append(path)
         if f is None:
-            self.v_filled.set(f"No invoice found in {what}. Type the figures in.")
+            self.v_filled.set(invoice_import.filled_message(how, path))
             return
         s = invoice_import.to_sale(f, self.sale.sale_id, self.book.company)
         for key, val in (("date", s.sale_date.isoformat()), ("number", s.number), ("memo", s.memo)):
@@ -141,8 +178,7 @@ class SaleDialog(ModalDialog):
             self.vars[key].set(f"{val:.2f}")
         self.w["paid"].set(s.paid_by)
         self.source = s.source
-        self.read_pdfs.append(path)
-        self.v_filled.set(f"Filled from {what}. Check it, then save." + (
+        self.v_filled.set(invoice_import.filled_message(how, path) + (
             "" if f.adds_up else " Its figures don't add up to the invoice total: check them."))
 
     def _values(self) -> tuple[Decimal, Decimal | None, Decimal]:
@@ -304,6 +340,7 @@ class SalesTab(PinLockable, ttk.Frame):
         super().__init__(master, padding=12)
         self.app = app
         self._used_invoices: set[tuple[str, float]] = set()   # invoice PDFs that already filled a pop-up
+        self.popup: SaleDialog | None = None   # the "Save this sale?" pop-up while it's open (1.10)
         bar = FlowFrame(self, gap=12)   # wraps at large text instead of cutting buttons off
         bar.pack(fill="x")
         g = bar.group()
@@ -394,7 +431,7 @@ class SalesTab(PinLockable, ttk.Frame):
             self.book.sales.append(r)
             sales.ensure_tax_category(self.book)
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
-        self._discard_pdfs(dlg)
+        self._file_pdfs(dlg, saved=r is not None)
 
     def show_receipt_state(self, popup: str, timebooks_printer: bool) -> None:
         """The line under the buttons: popup = the printer being watched ("" = off)."""
@@ -456,39 +493,49 @@ class SalesTab(PinLockable, ttk.Frame):
                     if pdf is not None else ""), parent=top)
             return "wrong_year"
         folder = self.app.settings.invoice_dir
+        name = f'"{pdf.name}"' if pdf is not None else "a receipt printed to the receipt printer"
         dlg = SaleDialog(top, book, Sale(sales.next_sale_id(book.sales), today), from_receipt=True,
-                         private=self.locked, invoice_dir=folder,
-                         fill_from=pdf if pdf is not None else self._fresh_invoice(folder))
-        r = dlg.show()
+                         private=self.locked, invoice_dir=folder, fill_from=self._choose_invoice(pdf, folder))
+        log.info("Receipt pop-up shown for %s", name)
+        self.popup = dlg
+        try:
+            r = dlg.show()
+        finally:
+            self.popup = None
         if self.book is not book:   # the workbook was closed meanwhile: nothing saved, keep the PDF
+            log.info("Receipt pop-up for %s closed without saving: the workbook was closed", name)
             return "closed"
         if r is not None:
             book.sales.append(r)
             sales.ensure_tax_category(book)
+            log.info("Receipt %s saved as sale %s", name, r.sale_id)
             self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
-        self._discard_pdfs(dlg)
+        else:
+            log.info("Receipt %s skipped", name)
+        self._file_pdfs(dlg, saved=r is not None, keep=pdf)
         return "saved" if r is not None else "skipped"
 
-    def _discard_pdfs(self, dlg: SaleDialog) -> None:
-        """Delete the invoice PDFs the form was filled from, now it's closed: saved (the figures are in the workbook)
-        or skipped (not a sale). Owner's decision: no copies kept; the billing software prints them again. Only PDFs
-        in the invoice folder are deleted."""
+    def _file_pdfs(self, dlg: SaleDialog, saved: bool, keep: Path | None = None) -> None:
+        """Move the invoice PDFs the form was filled from into Done (saved) or Skipped beside them, now it's closed
+        (1.10: kept, no longer deleted, so a pop-up that didn't fill can be looked into). `keep`: the TimeBooks
+        printer's capture, which the app files itself. Only PDFs in the invoice folder or the inbox are moved."""
+        folders = [dlg.invoice_dir, str(paths.receipt_inbox_dir())]
         for path in dlg.read_pdfs:
-            invoice_import.discard(path, dlg.invoice_dir)
+            if keep is not None and path == keep:
+                continue
+            moved = invoice_import.file_away(path, folders, saved)
+            if moved is not None:
+                log.info('Invoice "%s" moved to %s', path.name, moved.parent.name)
 
-    def _fresh_invoice(self, folder: str) -> Path | None:
-        """The invoice PDF saved in the last few minutes, if there is one and it hasn't filled a pop-up already
-        (printing twice mustn't fill both from one file)."""
-        path = invoice_import.newest_pdf(folder)
-        if path is None:
-            return None
-        try:
-            key = (str(path), path.stat().st_mtime)
-        except OSError:
-            return None
-        if key in self._used_invoices or invoice_import.read_invoice(path) is None:
-            return None
-        self._used_invoices.add(key)
+    def _choose_invoice(self, capture: Path | None, folder: str) -> Path | None:
+        """The PDF to fill the pop-up from (invoice_import.choose): a text PDF saved in the last few minutes beats the
+        printer's capture; one that filled a pop-up already isn't used again (printing twice mustn't fill both)."""
+        path = invoice_import.choose(capture, folder, used=self._used_invoices)
+        if path is not None and path != capture:
+            try:
+                self._used_invoices.add((str(path), path.stat().st_mtime))
+            except OSError:
+                return capture
         return path
 
     def edit(self) -> None:

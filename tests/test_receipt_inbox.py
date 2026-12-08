@@ -202,5 +202,35 @@ class PrinterSetupWithoutPowerShellTests(unittest.TestCase):
         self.assertFalse(elsewhere.exists())   # never writes anywhere but a setup-result.txt
 
 
+
+class ReceiptLogTests(unittest.TestCase):
+    """1.10 item 14: each step is logged with the file's name in quotes, so "waiting" doesn't read as a status."""
+
+    def test_captured_and_renamed_lines_quote_the_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            inbox = ri.Inbox(d)
+            inbox.incoming.write_bytes(b"%PDF-1.7 receipt")
+            self.assertIsNone(inbox.take_incoming())          # first look: it may still be growing
+            with self.assertLogs("timecard.receipt_inbox", "INFO") as logs:
+                path = inbox.take_incoming()
+                ri.Inbox.mark(path, ri.PRINTED)
+            self.assertRegex(logs.output[0], r'Receipt captured "waiting \d{8}-\d{6}-\d+\.pdf" \(16 bytes\)')
+            self.assertRegex(logs.output[1], r'"waiting .*\.pdf" is now "printed .*\.pdf"')
+
+    def test_still_being_written_is_said_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            inbox = ri.Inbox(d)
+            inbox.incoming.write_bytes(b"x")
+            clock = [1000.0]
+            with mock.patch.object(ri.time, "monotonic", lambda: clock[0]):
+                inbox.take_incoming()
+                with self.assertLogs("timecard.receipt_inbox", "WARNING") as logs:
+                    for n in range(2, 5):
+                        clock[0] += ri.STILL_WRITING_SECONDS
+                        inbox.incoming.write_bytes(b"x" * n)   # still growing
+                        inbox.take_incoming()
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn('"incoming.pdf" still being written after 30 seconds', logs.output[0])
+
 if __name__ == "__main__":
     unittest.main()
