@@ -23,7 +23,7 @@ The package is built in layers. A module may import from its own layer or the la
 |---|---|---|---|
 | 0. Foundations | `models`, `paths`, `branding`, `security`, `updates`, `receipt_inbox`, Windows bridges (`receipt_watch`, `receipt_printer`, `receipts_ocr`) | Dataclasses and the money constants `ZERO` / `CENT`; file locations; colors; OS calls wrapped in plain Python. No business rules. | stdlib, each other only when needed |
 | 1. Core math | `calc` | Money (`money`, `fmt_money`; re-exports `ZERO` / `CENT`), time and hours, pay, amount in words | layer 0 |
-| 2. Business rules | `advances`, `setup_menu`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax`, `assets`, `home` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
+| 2. Business rules | `advances`, `setup_menu`, `setup_check`, `diskspace`, `previous_version`, `problem_report`, `expenses`, `pto`, `repairs`, `sales`, `invoice_import`, `alldata_import`, `reports`, `dashboard`, `money`, `vendors`, `bank`, `scanning`, `timeclock`, `phone_upload`, `taxid`, `backup`, `copies`, `history`, `yearend`, `taxpack`, `esttax`, `assets`, `home` | One business area each: its rules, IDs, totals. Works on models and a `TimecardBook`. | layers 0–1, and other layer-2 modules |
 | 3. Workbook | `storage` | Load and save the `.xlsx`. The only module that knows sheet and column names. | layers 0–2 |
 | 4. Output | `checks` (the PDF engine), `statements`, `vendor_payments`, the `render_*` functions in layer-2 modules | PDFs and printed pages | layers 0–3 |
 | 5. Window | `ui/common`, `ui/pin`, `ui/dialogs`, `ui/*_tab`, `ui/app` | tkinter only: show things, take input, call layers 0–4 to do the work | everything below |
@@ -112,6 +112,13 @@ Put it in the **lowest layer that every caller can import**:
 | A printer's port (is a printer there?) | `receipt_watch.printer_port(name)` ("" missing, None unknown) |
 | Is a tab's feature on? Its name? The backup warning | `App.tab_shown(tab)`, `App.tab_label(tab)`, `App.backup_warning()` |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
+| Is a window of ours holding the grab? (never `grab_current()` alone: it raises with a list dropped down) | `ui.common.grab_open(root)` (1.10) |
+| Free space before writing to the drive | `diskspace.check(path, portable)`, `diskspace.warning`, `diskspace.before_save` (1.10) |
+| A Home reminder about this PC | `home.pc_notice(text, kind)` from `App.pc_notices()` (1.10) |
+| What's set up on this PC; why the receipt pop-up can't work | `setup_check.rows(facts)`, `setup_check.popup_problem(facts)`, facts from `App.setup_facts()` (1.10) |
+| Text that leaves the PC (a report, a link) | through `problem_report.Scrub` (`scrub_for(book, workbook)`), never raw (1.10) |
+| Read an invoice PDF (text, else OCR); which PDF to fill from; keep it after | `invoice_import.read_any`, `invoice_import.choose`, `invoice_import.file_away` (1.10) |
+| Keep / restore the program an update replaced | `previous_version.keep_previous`, `previous_version.restore` (1.10) |
 
 When you add a shared helper, add it to this list in the same change.
 
