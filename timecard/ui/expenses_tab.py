@@ -18,8 +18,8 @@ from .. import money
 from .. import vendor_payments as vp
 from ..models import Expense, Recurring, Trip
 from .common import (
-    MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, fmt_money, log, open_file, parse_date, parse_money, scaled,
-    style_tree,
+    MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, account_choices, fmt_money, log, open_file, parse_date, parse_money,
+    scaled, style_tree,
 )
 from .bank_dialog import BankImportDialog
 from .pin import PinLockable
@@ -47,6 +47,7 @@ class ExpenseDialog(ModalDialog):
         self.w: dict = {}
         self._new = not (e.vendor or e.amount)   # a new, empty expense: the vendor's usual payment fills in
         self._defaults_for = ""
+        self._filled: dict = {}   # what the vendor filled in, to take back when another vendor is picked
 
         def row(r, label, widget):
             ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
@@ -86,10 +87,7 @@ class ExpenseDialog(ModalDialog):
                                                                     state="readonly", width=24))
         self.w["account"].current(next((i for i, (pid, _n) in enumerate(self.people) if pid == (e.person_id or None)),
                                        0))
-        accts = sorted((a for a in self.book.accounts.values() if a.active or a.account_id == e.account_id),
-                       key=lambda a: a.name.lower())
-        self.accounts = [("", "(not said)")] + [(a.account_id, a.name + (f" ··{a.last4}" if a.last4 else ""))
-                                               for a in accts]
+        self.accounts = account_choices(self.book, e.account_id)
         self.w["account_paid"] = row(11, "Paid from", ttk.Combobox(f, values=[n for _i, n in self.accounts],
                                                                     state="readonly", width=24))
         self.w["account_paid"].current(next((i for i, (aid, _n) in enumerate(self.accounts)
@@ -154,18 +152,28 @@ class ExpenseDialog(ModalDialog):
 
     def _suggest_category(self, _e=None) -> None:
         """The vendor typed or picked: fill in their category, and for a new expense how they were paid last time
-        and from which account (1.10, vendors.payment_defaults). Anything already chosen is left alone."""
+        and from which account (1.10, vendors.payment_defaults). What the vendor picked before had filled in goes
+        (it isn't this one's); anything chosen by hand is left alone."""
         name = self.w["vendor"].get()
         category, method, account = vendors.payment_defaults(self.book, name)
-        if not self.w["category"].get().strip():
-            self.w["category"].set(category)
-        if self._new and name.strip().lower() != self._defaults_for:
-            self._defaults_for = name.strip().lower()
-            if method:
-                self.w["method"].set(method)
-            ids = [aid for aid, _n in self.accounts]
-            if account in ids:
-                self.w["account_paid"].current(ids.index(account))
+        if not self._new or name.strip().lower() == self._defaults_for:
+            if not self.w["category"].get().strip():
+                self.w["category"].set(category)
+            return
+        self._defaults_for = name.strip().lower()
+        names = dict(self.accounts)
+        e = self.e
+        for key, val, start in (
+                ("category", category, ""),
+                ("method", method, e.payment_method if e.payment_method in expenses.PAYMENT_METHODS else "Other"),
+                ("account_paid", names.get(account, "") if account else "", names.get(e.account_id, names[""]))):
+            if key == "category" and self.splits:
+                continue
+            now = self.w[key].get().strip()
+            if now not in ("", start, self._filled.get(key, start)):
+                continue   # chosen by hand
+            self.w[key].set(val or start)
+            self._filled[key] = val or start
 
     def _choose_receipt(self) -> None:
         types = " ".join(f"*{s}" for s in expenses.RECEIPT_TYPES)
@@ -562,10 +570,7 @@ class RecurringEditDialog(ModalDialog):
         self.w["method"] = row(3, "Paid by", ttk.Combobox(g, values=list(expenses.PAYMENT_METHODS), state="readonly",
                                                          width=16))
         self.w["method"].set(r.payment_method if r.payment_method in expenses.PAYMENT_METHODS else "Other")
-        accts = sorted((a for a in self.book.accounts.values() if a.active or a.account_id == r.account_id),
-                       key=lambda a: a.name.lower())
-        self.accounts = [("", "(not said)")] + [(a.account_id, a.name + (f" \u00b7\u00b7{a.last4}" if a.last4 else ""))
-                                               for a in accts]
+        self.accounts = account_choices(self.book, r.account_id)
         self.w["account"] = row(4, "Paid from", ttk.Combobox(g, values=[n for _i, n in self.accounts],
                                                              state="readonly", width=24))
         self.w["account"].current(next((i for i, (aid, _n) in enumerate(self.accounts) if aid == r.account_id), 0))
@@ -608,7 +613,7 @@ class RecurringEditDialog(ModalDialog):
         if day_text and not day_text.isdigit():
             messagebox.showerror(self.title(), "The day of the month is a number from 1 to 31.", parent=self)
             return False
-        nxt, day = expenses.due_on_day(nxt, every, int(day_text) if day_text else nxt.day)
+        nxt, day = expenses.typed_due(nxt, every, day_text, self.r)
         rec = dataclasses.replace(
             self.r, vendor=self.w["vendor"].get().strip(), category=self.w["category"].get().strip(),
             amount=amount, payment_method=self.w["method"].get(), memo=self.w["memo"].get().strip(), every=every,
@@ -617,6 +622,14 @@ class RecurringEditDialog(ModalDialog):
         err = expenses.check_recurring(rec)
         if err:
             messagebox.showerror(self.title(), err, parent=self)
+            return False
+        year = self.book.company.year
+        now = expenses.added_at_once(rec, self.book.expenses, min(date.today(), date(year, 12, 31)),
+                                     money.closed_through(self.book), year) if rec.active else []
+        if len(now) > 1 and not messagebox.askyesno(
+                self.title(), f"Next due {rec.next_date:%m/%d/%Y} is in the past, so {len(now)} expenses "
+                f"({fmt_money(sum((e.amount for e in now), ZERO))} in all) are added now, one for each time it came "
+                "due since then.\n\nAdd them all? No goes back to the form, to change Next due.", parent=self):
             return False
         self.result = rec
         return True
@@ -661,7 +674,9 @@ class RecurringDialog(ModalDialog):
             self.tree.selection_set(self.select)
             self.tree.see(self.select)
         if self.start_with is not None:
-            self.after_idle(lambda: self.add(self.start_with))
+            # a timer, not after_idle: that ran while this list was still being made and hidden, and Windows hides a
+            # form opened over a hidden window (it would hold the grab, unseen)
+            self.after(50, lambda: self.add(self.start_with))
         return self.tree
 
     def buttons(self, frame) -> None:
@@ -1236,7 +1251,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
             self.app.mark_dirty()
             self.refresh()
         if added:
-            self.app.status(expenses.added_message(added))
+            self.app.status(expenses.added_message(added, private=self.locked))
         return len(added)
 
     def import_bank(self) -> None:

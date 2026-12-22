@@ -47,7 +47,8 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-from timecard import __version__, paths, previous_version, security
+from timecard import __version__, backup, paths, previous_version, security
+from timecard.previous_version import wait_for_exit
 
 APP_NAME = "TimeBooks"
 APP_EXE = "TimeBooks.exe"
@@ -173,8 +174,8 @@ def install(desktop_shortcut: bool = True, start_menu_shortcut: bool = True) -> 
     return exe
 
 
-def process_images() -> list[tuple[int, str]]:
-    """(process ID, full path of its program) for every process this user can see; [] when Windows can't say."""
+def process_images() -> list[tuple[int, str]] | None:
+    """(process ID, full path of its program) for every TimeBooks.exe this user can see; None when Windows can't say."""
     from ctypes import wintypes as w
 
     class PROCESSENTRY32W(ctypes.Structure):
@@ -193,12 +194,14 @@ def process_images() -> list[tuple[int, str]]:
     k32.CloseHandle.argtypes, k32.CloseHandle.restype = [w.HANDLE], w.BOOL
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
     if not snap or snap == w.HANDLE(-1).value:
-        return []
+        return None
     out = []
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(entry)
         ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        if not ok:   # there's always a process: a failed read isn't an empty list
+            return None
         while ok:
             if entry.szExeFile.lower() == APP_EXE.lower():
                 h = k32.OpenProcess(0x1000, False, entry.th32ProcessID)   # PROCESS_QUERY_LIMITED_INFORMATION
@@ -215,10 +218,13 @@ def process_images() -> list[tuple[int, str]]:
     return out
 
 
-def running_from(folder: Path, images: list[tuple[int, str]] | None = None) -> list[int]:
+def running_from(folder: Path, images: list[tuple[int, str]] | None = None) -> list[int] | None:
     """Process IDs of a TimeBooks.exe started from `folder` (1.10: uninstalling while it's open left the whole
-    program folder behind and still said it was removed)."""
+    program folder behind and still said it was removed). None when Windows can't say what's running: unknown, never
+    "closed"."""
     images = process_images() if images is None else images
+    if images is None:
+        return None
     want = os.path.normcase(str(Path(folder).resolve() / APP_EXE))
     return [pid for pid, image in images if os.path.normcase(str(Path(image).resolve())) == want]
 
@@ -280,15 +286,22 @@ def finish_uninstall(wait_pid: int | None, retries: int = 10, delay_s: float = 1
 LEFT_MESSAGE = ("{app} was removed from the Start menu and Settings > Apps, but its program folder couldn't be "
                 "removed:\n{folder}\n\nClose any window that's using it (TimeBooks itself, or a File Explorer "
                 "window), then delete that folder. Your workbooks aren't in it.")
-OPEN_MESSAGE = ("{app} is open. Save your work and close it, then click Retry.\n\nNothing has been removed yet.")
+OPEN_MESSAGE = ("{app} is open. Save your work and close it, then click Retry.\n\nNothing has been {done} yet.")
+UNKNOWN_MESSAGE = ("Setup can't tell whether {app} is open. Make sure it's closed (save your work first), then click "
+                   "OK.\n\nNothing has been {done} yet.")
 
 
-def say(text: str, error: bool = True) -> None:
-    """A message box with no window of our own (the %TEMP% copy that finishes an uninstall)."""
-    user32 = ctypes.WinDLL("user32")
-    user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
-    user32.MessageBoxW.restype = ctypes.c_int
-    user32.MessageBoxW(None, text, f"{APP_NAME} Setup", 0x10 if error else 0x40)
+def ask_closed(folder: Path, done: str, messagebox) -> bool:
+    """Before the program in `folder` is removed or replaced (`done`): True once TimeBooks there is closed. Never closes
+    it for the owner, who may have work open (1.10)."""
+    while (pids := running_from(folder)) is None or pids:
+        if pids is None:
+            return messagebox.askokcancel(f"{APP_NAME} Setup", UNKNOWN_MESSAGE.format(app=APP_NAME, done=done))
+        if not messagebox.askretrycancel(f"{APP_NAME} Setup", OPEN_MESSAGE.format(app=APP_NAME, done=done)):
+            return False
+    return True
+
+
 
 
 def broken_copies(drives: list[str] | None = None) -> list[tuple[Path, bool]]:
@@ -317,10 +330,18 @@ def broken_report(folder: Path, portable: bool) -> tuple[Path, str, str]:
              "Previous version kept": prev or ("yes" if prev == "" else "no")}
     settings = paths.portable_data_dir(folder) / "Settings" if portable else installed_settings_dir(migrate=False)
     report = pr.report_md(rid, facts, [], error="TimeBooks.exe is missing (an antivirus program may have removed it)")
+    # the log can name customers and vendors: take out the ones in the workbook TimeBooks opens, when it can be read
+    wb, book = existing_workbook(settings, folder), None
+    if wb is not None:
+        try:
+            from timecard.storage import TimecardBook
+            book = TimecardBook.load(wb)
+        except Exception:  # noqa: BLE001 - a report must still be made; file names are hidden without it
+            pass
     out = pr.new_folder(root)
     pr.write(out, report, pr.tail(settings / "app.log", pr.LOG_LINES), pr.tail(settings / "update.log",
                                                                                 pr.UPDATE_LINES),
-             pr.scrub_for(None, None))
+             pr.scrub_for(book, wb))
     return out, rid, report
 
 
@@ -455,19 +476,6 @@ def install_portable(target: Path) -> Path:
     return target / APP_EXE
 
 
-def wait_for_exit(pid: int, timeout_s: float = 120) -> bool:
-    """Wait for process `pid` to end (True), or give up after timeout_s (False)."""
-    synchronize, wait_object_0 = 0x00100000, 0
-    k32 = ctypes.windll.kernel32
-    handle = k32.OpenProcess(synchronize, False, pid)
-    if not handle:
-        return True  # already gone
-    try:
-        return k32.WaitForSingleObject(handle, int(timeout_s * 1000)) == wait_object_0
-    finally:
-        k32.CloseHandle(handle)
-
-
 def update_log(message: str) -> None:
     """A line in the update log (update.log beside the settings; Report a Problem includes its end, 1.10)."""
     try:
@@ -479,6 +487,30 @@ def update_log(message: str) -> None:
         pass
 
 
+def copy_workbook_before_update(settings_dir: Path, app_base: Path) -> Path | None:
+    """The "<workbook> before update to X.Y.Z" copy, when the TimeBooks being replaced is too old to make it (before
+    1.10): once this version has saved a workbook, the old one can't. To the backup folder, or beside the workbook
+    when there's none or backups are encrypted (Setup has no key, and never puts a plain copy among those)."""
+    wb = existing_workbook(settings_dir, app_base)
+    if wb is None:
+        return None
+    dest = ""
+    try:
+        data = json.loads(_settings_file(settings_dir).read_text(encoding="utf-8"))
+        if not data.get("backup_encrypt"):
+            dest = paths.resolve_path(str(data.get("backup_dir") or ""), app_base)
+    except (OSError, ValueError, AttributeError):
+        pass
+    for root in (dest, wb.parent):
+        try:
+            if root and Path(root).is_dir():
+                return backup.before_update(wb, root, VERSION)
+        except OSError as exc:
+            update_log(f"No copy of the workbook in {'the backup folder' if root == dest else 'its folder'}: "
+                       f"{type(exc).__name__}")
+    return None
+
+
 def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0, from_version: str = "") -> Path:
     """Update the copy `app_exe` belongs to: a portable copy in place, otherwise the installed copy
     (keeping whichever shortcuts exist). Retries while Windows still has the old files locked.
@@ -487,6 +519,14 @@ def update(app_exe: Path, retries: int = 10, delay_s: float = 1.0, from_version:
     folder = Path(app_exe).resolve().parent
     portable = paths.is_portable(folder)
     use_settings_dir(paths.portable_data_dir(folder) / "Settings" if portable else installed_settings_dir())
+    for attempt in range(retries):   # a second TimeBooks open from this folder: half its files would go
+        if not running_from(folder):   # None (Windows can't say): go on, the one that started this has closed
+            break
+        if attempt == retries - 1:
+            raise RuntimeError(f"{APP_NAME} is still open. Close every {APP_NAME} window and run the update again.")
+        time.sleep(delay_s)
+    if not from_version and copy_workbook_before_update(paths.settings_dir(), folder) is not None:
+        update_log("Copied the workbook before updating")
     update_log(f"Updating the {'portable' if portable else 'installed'} copy from {from_version or '?'} to {VERSION}")
     try:
         kept = previous_version.keep_previous(folder if portable else INSTALL_DIR, portable, from_version)
@@ -673,11 +713,9 @@ def gui(mode: str) -> None:
         if messagebox.askyesno(f"{APP_NAME} Setup",
                                f"Remove {APP_NAME} from this computer?\n\n"
                                "Your timecard workbooks (.xlsx) will NOT be deleted."):
-            # never close it for the owner: they may have work open (1.10)
-            while running_from(INSTALL_DIR):
-                if not messagebox.askretrycancel(f"{APP_NAME} Setup", OPEN_MESSAGE.format(app=APP_NAME)):
-                    root.destroy()
-                    return
+            if not ask_closed(INSTALL_DIR, "removed", messagebox):
+                root.destroy()
+                return
             if uninstall() == "left":
                 messagebox.showwarning(f"{APP_NAME} Setup", LEFT_MESSAGE.format(app=APP_NAME, folder=INSTALL_DIR))
             else:   # handed off: the %TEMP% copy says so itself if the folder stays
@@ -888,6 +926,8 @@ def gui(mode: str) -> None:
         if problem:
             messagebox.showerror(f"{APP_NAME} Setup", problem)
             return
+        if not ask_closed(target if portable else INSTALL_DIR, "changed", messagebox):
+            return
         root.config(cursor="watch")
         root.update()
         try:
@@ -937,15 +977,15 @@ def main() -> None:
     if FINISH_UNINSTALL in args:
         pid = _arg("--wait-pid")
         if not finish_uninstall(int(pid) if pid and pid.isdigit() else None) and "--silent" not in args:
-            say(LEFT_MESSAGE.format(app=APP_NAME, folder=INSTALL_DIR))
+            previous_version.say(LEFT_MESSAGE.format(app=APP_NAME, folder=INSTALL_DIR), f"{APP_NAME} Setup")
     elif "--update" in args:
         pid = _arg("--wait-pid")
         update_gui(Path(_arg("--update") or INSTALL_DIR / APP_EXE), int(pid) if pid and pid.isdigit() else None,
                    _arg("--from-version") or "")
     elif "--silent" in args:
         if mode == "uninstall":
-            if running_from(INSTALL_DIR):
-                sys.exit(1)   # TimeBooks is open: nothing removed
+            if running_from(INSTALL_DIR) != []:
+                sys.exit(1)   # TimeBooks is open, or Windows can't say: nothing removed
             if uninstall() == "left":
                 sys.exit(2)
         elif "--portable" in sys.argv[:-1]:

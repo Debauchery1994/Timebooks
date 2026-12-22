@@ -280,10 +280,11 @@ class RestoreDialog(ModalDialog):
         mine = self.app.book.path.stem if self.app.book is not None and self.app.book.path else ""
         found.sort(key=lambda p: backup.backup_stem(p) != mine)   # this workbook's first, each newest first
         for p in found:
-            stamp = p.stem[-17:]
+            stamp = backup.backup_time(p)
             when = f"{stamp[5:7]}/{stamp[8:10]}/{stamp[:4]} {stamp[11:13]}:{stamp[13:15]}"
             self.tree.insert("", "end", iid=str(p), values=(when, backup.backup_stem(p),
-                                                           "Encrypted" if p.suffix == backup.ENCRYPTED_SUFFIX else ""))
+                                                           "Encrypted" if p.suffix == backup.ENCRYPTED_SUFFIX else
+                                                           "Before update" if backup.BEFORE_UPDATE in p.stem else ""))
         kids = self.tree.get_children()
         if kids:
             self.tree.selection_set(kids[0])

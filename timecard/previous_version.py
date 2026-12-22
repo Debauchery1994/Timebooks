@@ -19,6 +19,7 @@ Rules:
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -174,38 +175,47 @@ def go_back_main(args: list[str]) -> int:
     target = Path(args[0])
     why = check_target(target)
     if why is not None:
-        _say(why)
+        say(why)
         return 2
     pid = args[args.index("--wait-pid") + 1] if "--wait-pid" in args[:-1] else ""
     if pid.isdigit():
-        _wait_for_exit(int(pid))
+        if not wait_for_exit(int(pid)):
+            say("TimeBooks didn't close, so nothing was changed. Close it and choose Go Back again.")
+            return 1
     try:
         restore(target, paths.is_portable(target))
     except OSError as exc:
-        _say(f"TimeBooks couldn't go back to the previous version:\n{exc}\n\nNothing was changed. Close any "
+        say(f"TimeBooks couldn't go back to the previous version:\n{exc}\n\nNothing was changed. Close any "
              "window that has TimeBooks files open and try again, or reinstall from the GitHub release.")
         return 1
     try:
         import subprocess
-        subprocess.Popen([str(target / APP_EXE)], cwd=str(target))
+        subprocess.Popen([str(target / APP_EXE)], cwd=str(target), env=own_env())
     except OSError:
         pass
     return 0
 
 
-def _say(text: str) -> None:
-    """A message box from the helper (it has no window of its own)."""
+def own_env() -> dict[str, str]:
+    """The environment for starting another TimeBooks program: PYINSTALLER_RESET_ENVIRONMENT makes it run as its own
+    program, not as a child of this one, whose files are moved or deleted when it closes."""
+    return {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+
+
+def say(text: str, title: str = "TimeBooks", error: bool = True) -> None:
+    """A message box from a helper with no window of its own (Go Back, and Setup finishing an uninstall)."""
     if sys.platform == "win32":
         import ctypes
         user32 = ctypes.WinDLL("user32")
         user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
         user32.MessageBoxW.restype = ctypes.c_int
-        user32.MessageBoxW(None, text, "TimeBooks", 0x10)
+        user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
     else:
         print(text, file=sys.stderr)
 
 
-def _wait_for_exit(pid: int, timeout_s: float = 120) -> bool:
+def wait_for_exit(pid: int, timeout_s: float = 120) -> bool:
+    """Wait for process `pid` to end (True), or give up after timeout_s (False)."""
     if sys.platform != "win32":
         return True
     import ctypes

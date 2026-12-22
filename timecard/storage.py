@@ -23,6 +23,7 @@ from .calc import ZERO
 from . import __version__, branding, calc, copies, history
 from . import assets as assets_mod
 from . import expenses as expenses_mod
+from . import sales as sales_mod
 from .models import (
     Account, AccountEntry, Advance, Company, Employee, Expense, PayrollRecord, Reconciliation, Recurring, RepairOrder,
     Sale,
@@ -419,6 +420,11 @@ class TimecardBook:
                             calc.money(_to_decimal(r.get("amount"))), calc.money(_to_decimal(r.get("taxable"))),
                             calc.money(_to_decimal(r.get("salestax"))), _text(r.get("paidby")) or "Other",
                             _text(r.get("memo")), _text(r.get("source"))))
+            used: set[str] = set()
+            for s in book.sales:   # a repeated id (1.10 test copies, rows pasted in GridCraft) gets a fresh one
+                if s.sale_id in used:
+                    s.sale_id = sales_mod.next_sale_id(book.sales)
+                used.add(s.sale_id)
             if (ws := sheet("assets")) is not None:
                 for r in _rows(ws):
                     a = cls._read_asset(r)

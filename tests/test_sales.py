@@ -123,5 +123,25 @@ class SalesTests(unittest.TestCase):
             self.assertIn(text, pdf)
 
 
+class SaleIdTests(unittest.TestCase):
+    """Review 12/22: a sale added behind the minimized receipt pop-up took its ID, and the Sales tab stopped drawing."""
+
+    def test_a_taken_id_is_replaced(self) -> None:
+        items = [Sale("S00001", date(2026, 12, 22), "1")]
+        s = sales.add_sale(items, Sale("S00001", date(2026, 12, 22), "2"))
+        self.assertEqual((s.sale_id, [x.number for x in items]), ("S00002", ["1", "2"]))
+        self.assertEqual(sales.add_sale(items, Sale("S00009", date(2026, 12, 22), "3")).sale_id, "S00009")
+
+    def test_a_workbook_with_a_repeated_id_loads_every_sale(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            b = TimecardBook.new(Company(year=2026, use_sales=True))
+            for n in ("1", "2", "3"):
+                b.sales.append(Sale("S00001" if n != "3" else "S00002", date(2026, 12, 22), n, amount=Decimal("5")))
+            b.save(Path(d) / "b.xlsx")
+            got = TimecardBook.load(Path(d) / "b.xlsx").sales
+            self.assertEqual([s.number for s in got], ["1", "2", "3"])
+            self.assertEqual(len({s.sale_id for s in got}), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

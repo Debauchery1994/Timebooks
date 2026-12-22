@@ -8,6 +8,7 @@ date or amount is corrected, its receipt is moved and renamed to match (`refile_
 from __future__ import annotations
 
 import calendar
+import dataclasses
 import re
 import shutil
 from collections import defaultdict
@@ -199,7 +200,8 @@ def last_category_for(expenses: list[Expense], vendor: str) -> str:
 #   date, also when catching up after the workbook wasn't opened for a while.
 # - "record": added as an approved expense, with the account it's paid from. "check": added as a Draft to approve
 #   (how every repeat worked before 1.10). "remind": nothing is added; it stays due (on Home) until an expense for
-#   that vendor is recorded within PAID_WITHIN_DAYS of the due date, then moves to the next date.
+#   that vendor is recorded, from PAID_WITHIN_DAYS before the due date until that long before the next one (so a late
+#   payment counts, and none counts twice), then moves to the next date.
 # - Nothing is ever added in a closed month: one due then is added on the first open day after the books' close,
 #   with a note in its memo saying when it was due. If the whole year is closed, it isn't added.
 # - One workbook is one year: a bill due before the workbook's year is last year's workbook's to add, so here it only
@@ -235,24 +237,28 @@ def recurring_from(e: Expense, every: str, recurring_id: str, when_due: str = CH
 
 def recurring_for_vendor(vendor: str, existing: list[Expense], recurring_id: str, today: date) -> Recurring:
     """"Make this repeat…" on a vendor: filled in from their latest expense (category, amount, how it was paid and
-    from which account), due a month after it, or a month from today when there's none."""
+    from which account), due on that day of the month from today on (never the months gone by since), or a month from today when there's
+    none."""
     same = [e for e in existing if e.vendor.strip().lower() == vendor.strip().lower()]
     if same:
         last = max(same, key=lambda e: (e.expense_date, e.expense_id))
         rec = recurring_from(last, "Monthly", recurring_id)
         rec.vendor = vendor
+        restart(rec, today)
         return rec
     nxt = add_period(today, "Monthly")
     return Recurring(recurring_id=recurring_id, vendor=vendor, next_date=nxt, day=today.day)
 
 
 def paid_near(r: Recurring, due: date, existing: list[Expense]) -> bool:
-    """An expense for the vendor within PAID_WITHIN_DAYS of `due`: a "Remind me only" bill was paid. A weekly or
-    two-weekly one looks less than half a period either way, so one payment never counts for two bills."""
+    """An expense for the vendor from PAID_WITHIN_DAYS before `due` until that long before the next due date: a "Remind
+    me only" bill was paid, on time or late. The next bill's days start where this one's end, so one payment never
+    counts for two bills. (A weekly or two-weekly one looks less than half a period ahead.)"""
     name = r.vendor.strip().lower()
     within = min(PAID_WITHIN_DAYS, (_DAYS_PER.get(r.every, 31) - 1) // 2)
-    return any(e.vendor.strip().lower() == name and abs((e.expense_date - due).days) <= within
-               for e in existing)
+    first = due - timedelta(days=within)
+    end = add_period(due, r.every, r.day or due.day) - timedelta(days=within)   # the next bill's first day
+    return any(e.vendor.strip().lower() == name and first <= e.expense_date < end for e in existing)
 
 
 def _posting_date(due: date, closed_through: date | None) -> date | None:
@@ -264,12 +270,24 @@ def _posting_date(due: date, closed_through: date | None) -> date | None:
     return day if day.year == due.year else None
 
 
+_WAS_DUE = re.compile(r"\(due (\d{2})/(\d{2})/(\d{4}); that month was closed\)")
+
+
+def _due_date(e: Expense) -> date:
+    """The due date an added expense is for: its own date, or the one in its note when that month was closed."""
+    m = _WAS_DUE.search(e.memo)
+    try:
+        return date(int(m.group(3)), int(m.group(1)), int(m.group(2))) if m else e.expense_date
+    except ValueError:
+        return e.expense_date
+
+
 def due_drafts(items: list[Recurring], existing: list[Expense], today: date,
                closed_through: date | None = None, year: int | None = None) -> list[Expense]:
     """The expenses to add for every repeating expense due on or before `today`, moving each one's next date on (see
     the rules above). The caller adds them to the workbook; `existing` is only read. `year`: the workbook's year."""
     out: list[Expense] = []
-    taken = {(e.recurring_id, e.expense_date) for e in existing if e.recurring_id}
+    taken = {(e.recurring_id, _due_date(e)) for e in existing if e.recurring_id}
     for r in items:
         if not r.active or r.next_date is None:
             continue
@@ -281,7 +299,7 @@ def due_drafts(items: list[Recurring], existing: list[Expense], today: date,
                     break   # still to pay: it stays due on Home
             elif year is None or due.year >= year:
                 post = _posting_date(due, closed_through)
-                if post is not None and (r.recurring_id, due) not in taken and (r.recurring_id, post) not in taken:
+                if post is not None and (r.recurring_id, due) not in taken:
                     memo = r.memo if post == due else (
                         f"{r.memo} (due {due:%m/%d/%Y}; that month was closed)".strip())
                     record = r.when_due == RECORD
@@ -294,8 +312,19 @@ def due_drafts(items: list[Recurring], existing: list[Expense], today: date,
     return out
 
 
-def added_message(added: list[Expense]) -> str:
-    """The status-bar line after repeating expenses were added: what was recorded and what waits to be checked."""
+def added_at_once(r: Recurring, existing: list[Expense], today: date, closed_through: date | None = None,
+                  year: int | None = None) -> list[Expense]:
+    """What due_drafts would add right now for `r` as typed on the form; `r` itself isn't moved on. More than one
+    means past periods: the form asks before saving it."""
+    return due_drafts([dataclasses.replace(r)], existing, today, closed_through, year)
+
+
+def added_message(added: list[Expense], private: bool = False) -> str:
+    """The status-bar line after repeating expenses were added: what was recorded and what waits to be checked.
+    `private` (Expenses is locked by the PIN): only that it happened, no names or amounts."""
+    if private:
+        return (f"{len(added)} repeating expense{'s' if len(added) != 1 else ''} came due and "
+                f"{'were' if len(added) != 1 else 'was'} added (Expenses tab).")
     recorded = [e for e in added if e.status != "Draft"]
     drafts = len(added) - len(recorded)
     said = []
@@ -336,6 +365,15 @@ def due_on_day(next_date: date, every: str, day: int) -> tuple[date, int]:
         return next_date, 0
     day = min(max(day, 1), 31)
     return date(next_date.year, next_date.month, min(day, calendar.monthrange(next_date.year, next_date.month)[1])), day
+
+
+def typed_due(next_date: date, every: str, day_text: str, was: Recurring) -> tuple[date, int]:
+    """(next due date, day of the month) from the form, where both show filled in. The date typed is the date it's
+    due: the day only moves it when the day itself was changed. `was`: the repeating expense the form opened with."""
+    shown = was.day or (was.next_date.day if was.next_date else 0)
+    if day_text and int(day_text) != shown:
+        return due_on_day(next_date, every, int(day_text))
+    return due_on_day(next_date, every, shown if shown and next_date == was.next_date else next_date.day)
 
 
 def check_recurring(r: Recurring) -> str | None:

@@ -15,8 +15,8 @@ from .. import (
 )
 from ..models import Sale
 from .common import (
-    F, MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, fmt_money, grab_open, list_open, log, open_file, parse_date,
-    parse_money, scaled, style_tree,
+    F, MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, fmt_money, grab_open, list_open, log, open_file,
+    parse_date, parse_money, scaled, style_tree, window_disabled,
 )
 from .dialogs import PeriodDialog
 from .pin import PinLockable
@@ -66,15 +66,16 @@ class SaleDialog(ModalDialog):
         if event.widget is self and not grab_open(self):
             self.grab_set()
 
-    def bring_to_front(self) -> None:
+    def bring_to_front(self, focus: bool = True) -> None:
         """Show it over everything: deiconify, lift, focus, and topmost just long enough to come up over the browser
-        (then off, so it can be moved behind other windows like any other)."""
+        (then off, so it can be moved behind other windows like any other). focus=False leaves the cursor alone."""
         try:
             self.deiconify()
             self.lift()
             self.attributes("-topmost", True)
-            self.focus_force()
-            (self.initial_focus or self).focus_set()
+            if focus:
+                self.focus_force()
+                (self.initial_focus or self).focus_set()
             self.after(1500, lambda: self.winfo_exists() and self.attributes("-topmost", False))
         except tk.TclError:   # closed meanwhile
             pass
@@ -89,12 +90,22 @@ class SaleDialog(ModalDialog):
             pass
 
     def set_waiting(self, n: int) -> None:
-        """More receipts came in while this one is open: say how many, and bring it to the front."""
+        """More receipts came in while this one is open: say how many, and bring it to the front. Someone typing in it
+        keeps the cursor where it is (the rest of an amount would go into the receipt number), and it's never raised
+        over its own list, message or file window."""
         self.waiting = n
         self.v_waiting.set(f"{n} more receipt{'s' if n != 1 else ''} waiting" if n > 0 else "")
         self.form.fit_screen()
-        if n > 0 and not list_open(self):   # raising the window over its own open list would hide the list
-            self.bring_to_front()
+        if n > 0 and not list_open(self) and not window_disabled(self):
+            self.bring_to_front(focus=not self._typing())
+
+    def _typing(self) -> bool:
+        """Whether the cursor is in this window."""
+        try:
+            w = self.focus_get()
+            return w is not None and w.winfo_toplevel() is self
+        except (KeyError, tk.TclError):   # a dropped-down list (see grab_open), or another program's window
+            return False
 
     def buttons(self, frame) -> None:
         if not self.from_receipt:
@@ -192,13 +203,13 @@ class SaleDialog(ModalDialog):
         self.form.fit_screen()   # what it says may have taken another line
 
     def _fill(self, path: Path) -> None:
-        self.read_pdfs.append(path)
         f, how = invoice_import.read_any(path)
         log.info('Receipt pop-up filled from "%s": %s', path.name, {"text": "its text", "ocr": "OCR"}.get(
             how, "nothing readable"))
         if f is None:
             self.v_filled.set(invoice_import.filled_message(how, path))
-            return
+            return   # not an invoice, as far as TimeBooks can tell: it stays where the owner put it
+        self.read_pdfs.append(path)
         s = invoice_import.to_sale(f, self.sale.sale_id, self.book.company)
         for key, val in (("date", s.sale_date.isoformat()), ("number", s.number), ("memo", s.memo)):
             self.w[key].delete(0, "end")
@@ -256,7 +267,8 @@ class SaleDialog(ModalDialog):
             return False
         # with Sales locked, even "this number is already recorded" would tell what's in the locked tab: save
         # without asking (the owner sees both on the Sales tab and can delete one)
-        twin = None if self.private else sales.same_number(self.book.sales, number, but=self.sale.sale_id)
+        mine = self.sale.sale_id if any(s is self.sale for s in self.book.sales) else ""   # a new one isn't in the list
+        twin = None if self.private else sales.same_number(self.book.sales, number, but=mine)
         if twin is not None and not messagebox.askyesno(
                 "Sale", f"Receipt #{number} is already recorded ({twin.sale_date:%m/%d/%Y}, {twin.customer}, "
                 f"{fmt_money(twin.total)}). Record it again anyway?", parent=self):
@@ -300,8 +312,8 @@ class ReceiptPopupDialog(ModalDialog):
         ttk.Button(box, text="Browse…", command=self._browse).pack(side="left", padx=(6, 0))
         ttk.Label(f, text="Only jobs on this printer bring up the pop-up, so use the printer (or the printer "
                   "setting) that prints receipts, not the one for checks. Save the invoice as a PDF into the "
-                  "invoice folder before printing it, and the pop-up fills itself in from it and deletes the PDF "
-                  "(print it again from the billing software if you ever need a copy). TimeBooks must be "
+                  "invoice folder before printing it, and the pop-up fills itself in from it. The PDF is then moved "
+                  "to a Done or Skipped folder there and removed after 90 days. TimeBooks must be "
                   "open with this year's workbook. These are settings for this PC.", style="Muted.TLabel",
                   wraplength=scaled(560)).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         if self.setup is not None:
@@ -323,8 +335,9 @@ class ReceiptPopupDialog(ModalDialog):
     def state_text(cls, state: str) -> str:
         return cls.STATES.get(state, cls.STATES["unknown"]).format(name=receipt_printer.PRINTER_NAME)
 
-    def printer_set_up(self, ok: bool, state: str) -> None:
-        """The setup started from this dialog is over (the dialog may be gone by then)."""
+    def printer_set_up(self, ok: bool, state: str, invoice_dir: str = "") -> None:
+        """The setup started from this dialog is over (the dialog may be gone by then). `invoice_dir`: the invoice
+        folder as it is now; setting up can change it, and OK mustn't put the old one back."""
         try:
             if not self.winfo_exists():
                 return
@@ -332,6 +345,9 @@ class ReceiptPopupDialog(ModalDialog):
             self.b_setup.config(text="Set Up Again…" if state == "ok" else "Set Up…")
             if ok:   # a TimeBooks printer is only any use with the pop-up on
                 self.v_on.set(True)
+                if invoice_dir and self.v_dir.get() == self.invoice_dir:   # not changed in this window meanwhile
+                    self.v_dir.set(invoice_dir)
+                    self.invoice_dir = invoice_dir
         except tk.TclError:
             pass
 
@@ -458,7 +474,7 @@ class SalesTab(PinLockable, ttk.Frame):
                          invoice_dir=self.app.settings.invoice_dir)
         r = dlg.show()
         if r is not None:
-            self.book.sales.append(r)
+            sales.add_sale(self.book.sales, r)
             sales.ensure_tax_category(self.book)
             self._changed(f"Added sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
         self._file_pdfs(dlg, saved=r is not None)
@@ -480,7 +496,8 @@ class SalesTab(PinLockable, ttk.Frame):
         app = self.app
 
         def setup(dlg: ReceiptPopupDialog) -> None:
-            app.setup_timebooks_printer(dlg, lambda ok: dlg.printer_set_up(ok, app.timebooks_printer_state()))
+            app.setup_timebooks_printer(dlg, lambda ok: dlg.printer_set_up(ok, app.timebooks_printer_state(),
+                                                                                settings.invoice_dir))
 
         r = ReceiptPopupDialog(self, turn_on or bool(st.get("receipt_popup")), st.get("receipt_printer") or "",
                                settings.invoice_dir, *((app.timebooks_printer_state(), setup)
@@ -499,8 +516,8 @@ class SalesTab(PinLockable, ttk.Frame):
         the TimeBooks printer (1.8), to fill the form from; the caller deletes it. Without one, an invoice PDF saved
         to the invoice folder in the last few minutes fills it.
 
-        Returns "saved", "skipped", "off" (no workbook, or no Sales tab), "wrong_year" or "closed" (the workbook was
-        closed while asking).
+        Returns "saved", "skipped", "off" (no workbook, or no Sales tab), "wrong_year" or "closed" (the workbook, or
+        TimeBooks itself, was closed while asking).
 
         Only when today is in the open workbook's year. Unlike New Sale it never falls back to Dec 31: a receipt
         printed today is today's sale, so with last year's workbook still open in January, or next year's opened
@@ -532,11 +549,12 @@ class SalesTab(PinLockable, ttk.Frame):
             r = dlg.show()
         finally:
             self.popup = None
-        if self.book is not book:   # the workbook was closed meanwhile: nothing saved, keep the PDF
-            log.info("Receipt pop-up for %s closed without saving: the workbook was closed", name)
+        if top.closing or self.book is not book:   # TimeBooks or the workbook was closed meanwhile: not answered
+            log.info("Receipt pop-up for %s closed without saving: %s", name,
+                     "TimeBooks was closed" if top.closing else "the workbook was closed")
             return "closed"
         if r is not None:
-            book.sales.append(r)
+            sales.add_sale(book.sales, r)
             sales.ensure_tax_category(book)
             log.info("Receipt %s saved as sale %s", name, r.sale_id)
             self._changed(f"Saved the printed receipt as sale {r.number or r.sale_id} ({fmt_money(r.total)}).")
@@ -648,7 +666,8 @@ class SalesTab(PinLockable, ttk.Frame):
             if answer is None:
                 break
             if answer:
-                book.sales.append(alldata_import.to_sale(row, sales.next_sale_id(book.sales), book.company, name))
+                sales.add_sale(book.sales, alldata_import.to_sale(row, sales.next_sale_id(book.sales), book.company,
+                                                                  name))
                 added += 1
         note = f" {closed} in closed months weren't offered." if closed else ""
         if added:

@@ -708,18 +708,20 @@ stored (collect W-9s).
   missed period), **Skip Next**, **Delete** (asks; expenses it added stay). Close keeps the changes.
 - The form has the expense's own fields (paid to, category, amount, paid by, paid from, memo) plus **Repeats**
   (Weekly, Every 2 weeks, Monthly, Quarterly, Yearly), **Next due**, **Day of the month** (monthly / quarterly / yearly;
-  31 = the last day of shorter months; `expenses.due_on_day`) and **When it comes due**:
+  31 = the last day of shorter months; `expenses.due_on_day`; the date typed is the date saved, and the day moves it only
+  when the day itself was changed, `expenses.typed_due`) and **When it comes due**:
   - **Record it for me** (`record`, autopay or a fixed bill): on its date it's added as an approved expense, with the
-    account it's paid from; the status bar says what was recorded.
+    account it's paid from; the status bar says what was recorded (only how many while Expenses is locked).
   - **Add it for me to check** (`check`, a bill that changes): added as a Draft, as every repeat was before 1.10;
     Home says "check the amount".
   - **Remind me only** (`remind`, paid by check): nothing is added. Home lists it under Coming due (late once past)
-    until an expense for that vendor is recorded within 10 days either side of the due date (3 days for a weekly
-    one, 6 for every 2 weeks, so one payment never counts for two bills; `expenses.paid_near`), then it moves to its
-    next date.
+    until an expense for that vendor is recorded, from 10 days before the due date until 10 days before the next one
+    (3 days for a weekly one, 6 for every 2 weeks), so a late payment counts and none counts for two bills
+    (`expenses.paid_near`). Then it moves to its next date. One paid later than that still shows: Skip Next.
 - `expenses.due_drafts` is the one rule for what comes due and how it's added; Home's Coming due uses
   `expenses.coming_due`. Each period is added at most once, dated its own due date, also when catching up after the
   workbook wasn't opened for a while. Weekly ones step 7 or 14 days from the last due date; monthly ones keep their day.
+- A Next due in the past that would add more than one expense at once asks first, with how many and the total.
 - **Closed months**: nothing is ever added to a closed month. One due on or before `closed_through` is added on the
   first open day after it, with "(due MM/DD/YYYY; that month was closed)" in its memo. If the whole year is closed it
   isn't added (the owner closed the year as final).
@@ -728,8 +730,8 @@ stored (collect W-9s).
 - Editing changes the future only: expenses already added are never touched. A deleted one's ID is never reused
   (`next_recurring_id` also looks at the IDs past expenses carry).
 - **Make this repeat**: Repeats on an expense's form (as before; added as "check"); Make This Repeat… on a vendor
-  opens the form filled in from the vendor's last expense (category, amount, paid by, paid from), due a month after
-  it, or a month from today with the vendor's default category when there's none. It asks for the Expenses PIN when
+  opens the form filled in from the vendor's last expense (category, amount, paid by, paid from), due on
+  that day of the month from today on, or a month from today with the vendor's default category when there's none. It asks for the Expenses PIN when
   that tab is locked.
 - Schema 13: the `Recurring` sheet gets `WhenDue | AccountID`. A blank or unknown WhenDue reads as `check`, so
   older workbooks behave as before; an older copy of TimeBooks won't save a schema-13 workbook.
@@ -777,8 +779,10 @@ stored (collect W-9s).
   - estimated tax → Accounts > Money In / Out with kind Estimated tax, memo "<year> Q<n>" and the estimate filled in;
   - backups → File > Backup; the year-end checklist → its window; this PC's notices → the fix (below).
 - **Snooze…** hides the selected item for 1 day, 1 week, or until a date. Snoozes are kept in the workbook
-  (Company `home_snoozes`, JSON keyed by the item's kind and subject, with what it showed: amount and date). An item
-  comes back when its snooze ends or when it changes (a larger amount, a new due date). The note under the list
+  (Company `home_snoozes`, JSON keyed by the item's kind and subject, with what it showed: amount and date).
+  Snoozes of items about this PC (backups, the drive, the pop-up; `home.PC_KINDS`) are kept in this PC's settings. An
+  item comes back when its snooze ends or when it changes (a larger amount, a new due date, a drive gone from low to
+  critical, another person over the 1099 threshold). The note under the list
   counts snoozed items, and the late ones among them, with **Show Snoozed** to bring them all back. Items from locked
   tabs still aren't built at all. A new Company key, not a column: folded into schema 13.
 
@@ -831,13 +835,19 @@ stored (collect W-9s).
   copied last, so half a program is never offered.
 - Before starting Setup, TimeBooks copies the open workbook through the normal backup (the backup folder, encrypted
   when backups are; else beside the workbook) as "<workbook> before update to X.Y.Z" (`backup.before_update`). One
-  such copy per workbook; it isn't pruned with the dated copies.
+  such copy per workbook; it isn't pruned with the dated copies, and File > Restore from Backup lists it. When the
+  TimeBooks being replaced is too old to make it (no `--from-version`), Setup does (`copy_workbook_before_update`):
+  1.9.0 can't save a workbook 1.10 has saved. Never a plain copy in an encrypted backup folder: then beside the workbook.
+- Setup never replaces or removes a TimeBooks that's open from that folder (`running_from`, `ask_closed`). When
+  Windows can't say what's running, it asks; a silent uninstall stops.
 - **Help > Go Back to the Previous Version…** (also Settings > This computer): says which version it goes back to,
   that a workbook saved by the newer version can be opened by the older one but not saved, and where the "before
-  update" copy of the workbook is (File > Restore from Backup brings it back). On yes, a copy of the running program
+  update" copy of the workbook is (File > Open it there; an encrypted one through File > Restore from Backup: 1.9.0's Restore
+  doesn't list it). On yes, a copy of the running program
   in %TEMP% (`TimeBooks.exe --go-back <program folder> --wait-pid N`) waits for TimeBooks to close, moves the
   current program aside, moves the previous one in (undone if anything fails), and starts TimeBooks again. It refuses
-  any folder that isn't a TimeBooks program folder with a previous version. Leftover %TEMP% copies are removed at the
+  any folder that isn't a TimeBooks program folder with a previous version. The older version doesn't offer the one just
+  left at its next start (`skip_version`); Check for Updates still does. Leftover %TEMP% copies are removed at the
   next start.
 - If TimeBooks.exe itself is gone (an antivirus program removed it, as on 12/6), TimeBooks can't help from inside:
   the release notes say to put it back with Help > Go Back from the previous version, or reinstall from the GitHub
@@ -866,7 +876,9 @@ stored (collect W-9s).
 - **Never in any file or link** (`Scrub`, tested with a workbook full of them): pay rates or amounts, tax IDs, bank
   numbers, the clock-in code, the PIN or its hash, the security answer, names of employees, customers, vendors,
   accounts or the company; IP addresses. The Windows user folder becomes `%USERPROFILE%`, the workbook's folder
-  `<workbook folder>`, its name `<workbook>.xlsx`. Dates, times, receipt stamps, versions and report IDs stay. The
+  `<workbook folder>`, its name `<workbook>.xlsx`. Any other document (.xlsx, .pdf, pictures…) becomes `<file>.pdf`
+  and its folders `<folder>`: files get named after customers and shops. Only the names TimeBooks and the billing
+  software make up (receipt stamps, WorkFile.pdf) stay. Setup's report reads the workbook for the names to hide. Dates, times, receipt stamps, versions and report IDs stay. The
   workbook's folder and the Data folder are never attached. TimeBooks signs in to nothing and holds no tokens.
 - **Report ID**: date + 4 letters (`20261207-ABCD`), in the dialog and report.md, so a Claude Doc, an issue and the
   fix's commit can name the same report. The newest 10 report folders are kept; the rest are offered for removal.
@@ -887,7 +899,10 @@ stored (collect W-9s).
   a minimized or hidden parent). When it opens: deiconify, lift, focus, and topmost for 1.5 seconds (then off) so it
   comes up over Edge. 0.8 seconds later, if Windows still has it hidden, it's shown again and that's logged.
 - A receipt printed while one is open brings the open one to the front and shows "2 more receipts waiting" on it,
-  rather than queueing silently.
+  rather than queueing silently. The cursor stays where someone is typing in it.
+- A sale's ID is settled when it's saved (`sales.add_sale`): another sale can be added behind a minimized pop-up.
+  A workbook with a repeated sale ID gives the later one a new ID when it's opened.
+- Closing TimeBooks with the pop-up open isn't an answer: that receipt is asked about at the next start.
 - Checked by hand on the shop PC (timebooks-ui-checker can't minimize Edge): open the pop-up with the main window
   minimized and with Edge in front; it must show both times.
 
@@ -898,14 +913,16 @@ stored (collect W-9s).
   check the numbers.
 - `invoice_import.choose`: a text PDF saved in the invoice folder in the last 10 minutes (Edge's Ctrl+S: WorkFile.pdf,
   WorkFile (1).pdf…) beats the capture; never an older one, never one that already filled a pop-up, never the
-  printer's own files.
+  printer's own files, and never a PDF that isn't an invoice (a bank statement just saved to Downloads).
 - The form says which: "Filled from WorkFile.pdf", "Read from the printed receipt (check the numbers)" or "Couldn't
   read this invoice. Type it in."
 - PDFs are kept, no longer deleted: once the form closes they're moved into `Done` (saved) or `Skipped` beside them
-  (the capture loses its "printed " prefix). They're removed after 90 days at startup, or sooner with Clear Old
-  Copies when the drive is short of room. This replaces the 2026-12-04 "delete once read" rule.
+  (the capture loses its "printed " prefix). They're removed 90 days after they were filed, at startup, or sooner with
+  Clear Old Copies when the drive is short of room. Only PDFs TimeBooks filed itself (listed in `TimeBooks filed.json`
+  there) are ever removed: the invoice folder can be Downloads, with a Done folder of the owner's own. A PDF that
+  couldn't be read as an invoice isn't moved. This replaces the 2026-12-04 "delete once read" rule.
 - The invoice folder setting defaulted to Downloads; setting up the TimeBooks printer now sets it to the printer's
-  own folder (Data\Invoices), so a Ctrl+S there is found.
+  own folder (Data\Invoices), so a Ctrl+S there is found. A folder the owner chose stays.
 
 ## 1.10: Log every receipt step
 - Each step is logged with the file's name in quotes: captured "waiting <stamp>.pdf" (size), renamed, sent to the

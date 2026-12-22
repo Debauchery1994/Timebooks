@@ -15,7 +15,7 @@ What's read, by its printed label (the layout of the 2026 invoices: "Invoice I00
   * the date is the payment date (cash basis), else the invoice date
   * the vehicle (and VIN, when printed) and the R/O number go in the note
   * 1.10: the PDF is no longer deleted once read. It's moved to Done (saved) or Skipped beside it, and those are
-    cleared after KEEP_DAYS or when the drive is short of room (diskspace.py): on 12/7 the pop-up had never once
+    cleared KEEP_DAYS later or when the drive is short of room (diskspace.py; only PDFs TimeBooks put there): on 12/7 the pop-up had never once
     filled a sale, and the PDFs that would have shown why were gone
 
 1.10, where the figures come from (`read_any`, `choose`):
@@ -34,6 +34,7 @@ the figures must add up to the Invoice Total, and the form is always shown for a
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -51,6 +52,7 @@ log = logging.getLogger(__name__)
 RECENT_SECONDS = 10 * 60   # a PDF saved this recently is taken to be the receipt just printed
 KEEP_DAYS = 90             # Done / Skipped invoice PDFs are cleared after this long
 DONE, SKIPPED = "Done", "Skipped"
+FILED_LIST = "TimeBooks filed.json"   # in each: what TimeBooks put there, the only files it ever clears
 TEXT, OCR, NONE = "text", "ocr", ""          # how an invoice was read
 _INBOX_PREFIXES = ("incoming", "waiting ", "printed ", "kept ")   # the TimeBooks printer's own files
 
@@ -264,7 +266,8 @@ def choose(capture: Path | None, folder: str | os.PathLike, now: float | None = 
            used: set | None = None) -> Path | None:
     """The PDF to fill "Save this sale?" from: a PDF with text saved in the invoice folder in the last RECENT_SECONDS
     (Edge's Ctrl+S, WorkFile.pdf) beats the printer's capture; else the capture. Never an older invoice, never one
-    already used (`used`: (path, mtime) pairs), never the TimeBooks printer's other files."""
+    already used (`used`: (path, mtime) pairs), never the TimeBooks printer's other files, and never a PDF that isn't
+    an invoice (a bank statement just saved to Downloads)."""
     now = time.time() if now is None else now
     try:
         found = [(p.stat().st_mtime, p) for p in Path(folder).iterdir()
@@ -276,7 +279,7 @@ def choose(capture: Path | None, folder: str | os.PathLike, now: float | None = 
             break
         if used is not None and (str(p), mtime) in used:
             continue
-        if receipts_ocr.pdf_text_lines(p):
+        if parse_invoice(receipts_ocr.pdf_text_lines(p)).found:
             return p
     return capture
 
@@ -307,20 +310,50 @@ def file_away(path: str | os.PathLike, folders: list[str | os.PathLike], saved: 
             n += 1
             dest = dest_dir / f"{Path(name).stem} ({n}){Path(name).suffix}"
         os.replace(p, dest)
+        _note_filed(dest)
         return dest
     except OSError:
         log.warning("Could not move the invoice PDF %s", p, exc_info=True)
         return None
 
 
+def _filed(folder: Path) -> dict[str, list]:
+    """{file name: [when it was filed, its size]} for a Done / Skipped folder; {} when there's no list or it can't be
+    read (then nothing there is ever cleared)."""
+    try:
+        data = json.loads((folder / FILED_LIST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 2
+            and all(isinstance(x, (int, float)) for x in v) and Path(k).name == k and k.lower().endswith(".pdf")}
+
+
+def _note_filed(path: Path) -> None:
+    """Remember that TimeBooks put `path` where it is. If that can't be written the PDF just isn't cleared later."""
+    items = {k: v for k, v in _filed(path.parent).items() if (path.parent / k).exists()}
+    try:
+        items[path.name] = [time.time(), path.stat().st_size]
+        tmp = path.parent / (FILED_LIST + ".tmp")
+        tmp.write_text(json.dumps(items), encoding="utf-8")
+        os.replace(tmp, path.parent / FILED_LIST)
+    except OSError:
+        log.warning("Could not note the invoice PDF %s as filed", path, exc_info=True)
+
+
 def old_filed(folder: str | os.PathLike, days: int = KEEP_DAYS, now: float | None = None) -> list[Path]:
-    """Done / Skipped invoice PDFs older than `days` (all of them with days=0): what can be cleared."""
+    """Done / Skipped invoice PDFs filed more than `days` ago (all of them with days=0): what can be cleared. Only
+    ones TimeBooks filed itself: the invoice folder can be Downloads, with a Done folder of the owner's own."""
     now = time.time() if now is None else now
     out = []
     for sub in (DONE, SKIPPED):
         d = Path(folder) / sub
-        try:
-            out += [p for p in d.iterdir() if p.is_file() and now - p.stat().st_mtime > days * 86400]
-        except OSError:
-            continue
+        for name, (when, size) in _filed(d).items():
+            p = d / name
+            try:
+                if p.is_file() and p.stat().st_size == size and now - when >= days * 86400:
+                    out.append(p)
+            except OSError:
+                continue
     return sorted(out)

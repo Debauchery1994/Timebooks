@@ -106,7 +106,7 @@ class KeepAndGoBackTests(unittest.TestCase):
         exe = pv.stage_helper(self.app, temp)
         self.assertEqual(exe.read_text(), "app 1.9.0")
         self.assertEqual(len(list(temp.glob(f"{pv.HELPER_PREFIX}*"))), 1)   # the old one cleared
-        with mock.patch.object(pv, "_say"):
+        with mock.patch.object(pv, "say"):
             self.assertEqual(pv.go_back_main([]), 2)
             self.assertEqual(pv.go_back_main([str(self.root)]), 2)
         pv.keep_previous(self.app, False, "1.9.0", free=ROOM)
@@ -130,11 +130,56 @@ class BeforeUpdateCopyTests(unittest.TestCase):
             wb.write_bytes(b"v2")
             second = backup.before_update(wb, dest, "1.11.0")
             self.assertFalse(first.exists())
-            self.assertEqual(backup.before_update_copy(dest, wb), second)
+            self.assertEqual(backup.before_update_copy(wb, dest), second)
             backup.backup_workbook(wb, dest, keep=1)
             backup.backup_workbook(wb, dest, keep=1)
             self.assertTrue(second.exists())                      # the dated copies' pruning leaves it
             self.assertNotIn(second, backup.list_backups(dest, wb))
+
+
+class BeforeUpdateRestoreTests(unittest.TestCase):
+    """Review 12/22: Go Back named a copy that Restore from Backup didn't list."""
+
+    def test_restore_lists_it_under_the_workbooks_name(self) -> None:
+        import os
+        from datetime import datetime
+        from timecard import backup
+        with tempfile.TemporaryDirectory() as d:
+            wb, dest = Path(d) / "Acme Inc. Timecards 2026.xlsx", Path(d) / "Backups"   # a dot in the name too
+            wb.write_bytes(b"v1")
+            dest.mkdir()
+            dated = backup.backup_workbook(wb, dest, now=datetime(2026, 1, 2, 9, 30))
+            copy = backup.before_update(wb, dest, "1.10.0")
+            self.assertEqual(backup.all_backups(dest), [copy, dated])   # newest first
+            self.assertEqual({backup.backup_stem(p) for p in (copy, dated)}, {"Acme Inc. Timecards 2026"})
+            self.assertEqual(backup.backup_time(dated), "2026-01-02 093000")
+            self.assertRegex(backup.backup_time(copy), r"^\d{4}-\d{2}-\d{2} \d{6}$")
+            beside = backup.before_update(wb, d, "1.10.0")              # Setup's, beside the workbook, and older
+            os.utime(beside, (1, 1))
+            self.assertEqual(backup.before_update_copy(wb, dest, d), copy)
+
+    def test_the_old_copy_stays_when_the_new_one_cant_be_written(self) -> None:
+        from timecard import backup
+        with tempfile.TemporaryDirectory() as d:
+            wb = Path(d) / "Shop 2026.xlsx"
+            wb.write_bytes(b"v1")
+            first = backup.before_update(wb, d, "1.10.0")
+            with mock.patch.object(backup, "_write_atomic", side_effect=OSError("full")), self.assertRaises(OSError):
+                backup.before_update(wb, d, "1.11.0")
+            self.assertTrue(first.exists())
+
+
+class HelperTests(unittest.TestCase):
+    def test_helpers_start_as_their_own_program(self) -> None:
+        self.assertEqual(pv.own_env()["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+    def test_nothing_changes_while_timebooks_is_still_open(self) -> None:
+        with mock.patch.object(pv, "check_target", return_value=None), mock.patch.object(pv, "say") as said, \
+                mock.patch.object(pv, "wait_for_exit", return_value=False), mock.patch.object(pv, "restore") as put:
+            self.assertEqual(pv.go_back_main(["x", "--wait-pid", "5"]), 1)
+        put.assert_not_called()
+        said.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

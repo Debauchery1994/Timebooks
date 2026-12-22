@@ -13,7 +13,9 @@ from .. import expenses, money
 from .. import vendor_payments as vp
 from .. import vendors
 from ..models import Account, Vendor
-from .common import ModalDialog, fmt_money, log, parse_date, parse_money, side_panel, style_tree
+from .common import (
+    ModalDialog, account_choices, fmt_money, log, parse_date, parse_money, side_panel, style_tree,
+)
 from .pin import PinLockable
 
 if TYPE_CHECKING:
@@ -400,9 +402,7 @@ class VendorsTab(PinLockable, ttk.Frame):
         self.app.run_unlocked(exp, lambda: exp.manage_recurring(start_with=rec), "Repeating Expenses")
 
     def _fill_paid_from(self, account_id: str) -> None:
-        accts = sorted((a for a in self.book.accounts.values() if a.active or a.account_id == account_id),
-                       key=lambda a: a.name.lower()) if self.book else []
-        self.paid_from = [("", "(not said)")] + [(a.account_id, a.name) for a in accts]
+        self.paid_from = account_choices(self.book, account_id)
         self.cb_paid_from["values"] = [n for _i, n in self.paid_from]
         ids = [i for i, _n in self.paid_from]
         self.cb_paid_from.current(ids.index(account_id) if account_id in ids else 0)

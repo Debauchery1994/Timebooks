@@ -184,6 +184,7 @@ class App(tk.Tk):
         self._inbox_ask: list[Path] = []         # on paper, waiting for "Save this sale?"
         self._forward_until = 0.0                # until then, an unnamed job on the receipt printer may be ours
         self._printer_setup: queue.Queue | None = None   # the administrator setup's result, while it runs
+        self.closing = False                     # _close() has begun
         self._asking = False                     # a receipt pop-up is open (the loop keeps running under it)
         self._inbox_current: Path | None = None  # the inbox receipt that pop-up is about
         self.start_receipt_watch()
@@ -1123,7 +1124,7 @@ class App(tk.Tk):
         """Clear the old copies TimeBooks kept next to the workbook, keeping the newest few: only when asked."""
         if self.book is None or self.book.path is None:
             return
-        old = diskspace.old_copies(self.book.path)
+        old = diskspace.old_copies(self.book.path, backup_dir=self.settings.backup_dir)
         filed = self._filed_invoices(days=0)   # receipts already answered (Done / Skipped), when room is short
         space = self._check_disk_space(again=False)
         if not old and not filed:
@@ -1191,7 +1192,7 @@ class App(tk.Tk):
             warn = diskspace.warning(self._space, paths.is_portable())
             if warn:
                 out.append(home.pc_notice(warn + " Open to clear old copies.", "disk",
-                                          late=self._space.level == diskspace.CRITICAL))
+                                          late=self._space.level == diskspace.CRITICAL, state=self._space.level))
         if self.book is not None and self.book.company.use_sales and not self.sales_tab.locked:
             st = self.settings.data
             printer = st.get("receipt_printer") or ""
@@ -1203,7 +1204,7 @@ class App(tk.Tk):
                 receipt_printer_port=receipt_watch.printer_port(printer) if printer else None,
                 watch_error=self._receipt_watch_error))
             if problem:
-                out.append(home.pc_notice(problem, "popup"))
+                out.append(home.pc_notice(problem, "popup", state=problem))
         return out
 
     def show_setup_checklist(self) -> None:
@@ -1863,22 +1864,25 @@ class App(tk.Tk):
         copy = None
         if self.book is not None and self.book.path is not None:
             dest, _key = self.safety_copy_target(Path(self.book.path))
-            copy = backup.before_update_copy(dest, self.book.path)
+            copy = backup.before_update_copy(self.book.path, dest, self.book.path.parent)
         msg = (f"Go back from {APP_NAME} {__version__} to {old}?\n\nTimeBooks closes, puts the previous version "
                "back and opens again. Your workbooks, PIN and settings stay as they are.\n\nA workbook saved by "
                f"{__version__} can be opened by the older version but not saved there (it would lose what's new).")
         if copy is not None:
-            msg += (f"\n\nThe copy of this workbook from just before the update is kept here:\n{copy}\nUse "
-                    "File > Restore from Backup to go back to it if you need to.")
+            msg += (f"\n\nThe copy of this workbook from just before the update is kept here:\n{copy}\nIf you "
+                    "need it in the older version: " + (
+                        "File > Restore from Backup, then choose that file." if copy.suffix == backup.ENCRYPTED_SUFFIX
+                        else "open that file with File > Open."))
         if not messagebox.askyesno("Go Back", msg, parent=self) or not self.confirm_discard():
             return
         try:
             helper = previous_version.stage_helper(folder)
             subprocess.Popen([str(helper), previous_version.GO_BACK_FLAG, str(folder), "--wait-pid",
-                              str(os.getpid())], cwd=str(helper.parent))
+                              str(os.getpid())], cwd=str(helper.parent), env=previous_version.own_env())
         except OSError as exc:
             messagebox.showerror("Go Back", f"Couldn't start going back:\n{exc}", parent=self)
             return
+        self.settings.data["skip_version"] = __version__   # the older version mustn't offer this one again at once
         log.info("Going back to %s; closing.", old)
         self._close()
 
@@ -2209,7 +2213,9 @@ class App(tk.Tk):
             self.settings.data["timebooks_printer"] = "done"
             # saved invoices (Edge's Ctrl+S) go beside the printer's receipts, so the pop-up finds them (1.10; it
             # defaulted to Downloads, where no invoice was ever saved)
-            self.settings.invoice_dir = paths.receipt_inbox_dir()
+            # one the owner chose stays
+            if self._default_invoice_dir():
+                self.settings.invoice_dir = paths.receipt_inbox_dir()
             self.settings.save()
             self.start_receipt_watch()
             log.info("TimeBooks printer set up, saving to %s", paths.receipt_inbox_dir())
@@ -2224,6 +2230,12 @@ class App(tk.Tk):
             messagebox.showerror("TimeBooks printer", f"The TimeBooks printer wasn't set up.\n\n{why}", parent=top)
         if on_done is not None:
             on_done(ok)
+
+    def _default_invoice_dir(self) -> bool:
+        """Whether the invoice folder is still the default (Downloads) or is gone (a drive with a new letter)."""
+        folder = Path(self.settings.invoice_dir)
+        return (not self.settings.data.get("invoice_dir") or folder == Path(paths.downloads_dir())
+                or not folder.is_dir())
 
     def _printer_ready(self, ok: bool) -> None:
         """After the first-time setup: say how it works, then check which printer receipts go on to."""
@@ -2252,6 +2264,7 @@ class App(tk.Tk):
 
     def _close(self) -> None:
         """Remember the window state and close (the caller has already dealt with unsaved changes)."""
+        self.closing = True   # a receipt pop-up still open wasn't answered: its receipt is asked about next time
         if self._receipt_watch is not None:
             self._receipt_watch.stop()
             self._receipt_watch = None

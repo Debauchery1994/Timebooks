@@ -94,7 +94,7 @@ class HomeTab(ttk.Frame):
         exported = (self.app.settings.data.get("statements_exported") or {}).get(str(self.book.path), "")
         h = home.build(self.book, areas, backup_warning=self.app.backup_warning(),
                        last_backup_iso=self.app.settings.data.get("last_backup_iso", ""), statements_exported=exported,
-                       notices=self.app.pc_notices())
+                       notices=self.app.pc_notices(), pc_snoozes=self.app.settings.data.get("home_snoozes") or "")
         late = f"  ·  {h.late} late" if h.late else ""
         self.v_title.set(f"{h.today:%A, %B} {h.today.day}{late}")
         self._money(h)
@@ -196,16 +196,27 @@ class HomeTab(ttk.Frame):
         until = SnoozeDialog(self, it).show()
         if until is None:
             return
-        self.book.company.home_snoozes = home.snooze(self.book.company.home_snoozes, it, until, date.today())
-        self.app.mark_dirty()
+        hint = ""
+        if it.kind in home.PC_KINDS:   # about this PC: the workbook may be opened on another one
+            st = self.app.settings
+            st.data["home_snoozes"] = home.snooze(st.data.get("home_snoozes") or "", it, until, date.today())
+            st.save()
+        else:
+            self.book.company.home_snoozes = home.snooze(self.book.company.home_snoozes, it, until, date.today())
+            self.app.mark_dirty()
+            hint = self.app.save_hint()
         self.refresh()
-        self.app.status(f"Snoozed until {until:%m/%d/%Y}; it comes back sooner if it changes.{self.app.save_hint()}")
+        self.app.status(f"Snoozed until {until:%m/%d/%Y}; it comes back sooner if it changes.{hint}")
 
     def unsnooze_all(self) -> None:
-        if self.book is None or not self.book.company.home_snoozes:
+        if self.book is None:
             return
-        self.book.company.home_snoozes = home.unsnooze_all(self.book.company.home_snoozes)
-        self.app.mark_dirty()
+        if self.app.settings.data.get("home_snoozes"):
+            self.app.settings.data["home_snoozes"] = ""
+            self.app.settings.save()
+        if self.book.company.home_snoozes:
+            self.book.company.home_snoozes = ""
+            self.app.mark_dirty()
         self.refresh()
 
 

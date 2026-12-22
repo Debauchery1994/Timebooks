@@ -264,5 +264,43 @@ class FillFromTheInvoiceTests(unittest.TestCase):
             self.assertEqual(ii.old_filed(folder, now=now), [])
             self.assertEqual(len(ii.old_filed(folder, now=now + 91 * 86400)), 3)
 
+
+class OnlyTimeBooksOwnFilesTests(unittest.TestCase):
+    """Review 12/22: the invoice folder can be Downloads, and a Done folder there can be the owner's own."""
+
+    def test_the_owners_files_in_done_are_never_cleared(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / ii.DONE).mkdir()
+            old = time.time() - 400 * 86400
+            for name in ("tax return.docx", "my own.pdf"):
+                (folder / ii.DONE / name).write_bytes(b"mine")
+                os.utime(folder / ii.DONE / name, (old, old))
+            self.assertEqual(ii.old_filed(folder, days=0), [])
+            pdf = folder / "WorkFile.pdf"
+            pdf.write_bytes(b"%PDF")
+            os.utime(pdf, (old, old))
+            filed = ii.file_away(pdf, [folder], saved=True)
+            self.assertEqual(ii.old_filed(folder), [])                      # 90 days from when it was filed
+            self.assertEqual(ii.old_filed(folder, days=0), [filed])
+            filed.write_bytes(b"another file, same name")                   # replaced by the owner: theirs
+            self.assertEqual(ii.old_filed(folder, days=0), [])
+            (folder / ii.DONE / ii.FILED_LIST).write_text('{"../../x.pdf": [0, 1], "a.txt": [0, 1], "b.pdf": 5}')
+            self.assertEqual(ii.old_filed(folder, days=0), [])
+            (folder / ii.DONE / ii.FILED_LIST).write_text("not json")
+            self.assertEqual(ii.old_filed(folder, days=0), [])
+
+    def test_a_pdf_that_isnt_an_invoice_is_never_picked(self):
+        from reportlab.pdfgen import canvas
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            capture = _paths_only_pdf(folder / "printed 20261207-171341-000000.pdf")
+            c = canvas.Canvas(str(folder / "statement.pdf"))
+            c.drawString(40, 700, "First Bank statement")
+            c.drawString(40, 680, "Ending balance 1,234.56")
+            c.save()
+            self.assertEqual(ii.choose(capture, folder), capture)
+
+
 if __name__ == "__main__":
     unittest.main()

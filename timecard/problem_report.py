@@ -65,7 +65,18 @@ _IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # digits that say nothing private and help find the problem: dates, times, receipt stamps, report IDs, versions
 _KEEP = re.compile(r"\d{4}-\d{2}-\d{2}|\d{8}-\d{6}(?:-\d+)?|\d{8}-[A-Z]{4}\b"
                    r"|(?<![\d.])\d{1,2}:\d{2}(?::\d{2}(?:,\d+)?)?(?!\d)"
-                   r"|(?<![\d.])\d{1,3}\.\d{1,3}\.\d{1,6}(?![\d.])")
+                   r"|(?<![\d.])\d{1,2}\.\d{1,2}\.\d{1,6}(?![\d.])")
+_PHONE = re.compile(r"\(?(?<!\d)\d{3}\)?[ .-]?\d{3}[ .-]\d{4}(?!\d)")
+# Documents are named after people and businesses ("Richard Berry invoice.pdf", another shop's workbook), so a name
+# is never kept, nor the folders it's in, unless it's one TimeBooks or the billing software makes up. An unquoted name
+# can't be told from the words before it: those go too, back to the log level.
+_DOC = re.compile(r"((?:[A-Za-z]:|%USERPROFILE%|\\\\)[\\/]*(?:[^\\/:*?\"<>|\r\n]+[\\/]+)*)?"
+                  r"([^\\/:*?\"<>|\r\n]+)"
+                  r"\.(xlsx|xlsm|xls|csv|tbk|pdf|docx?|jpe?g|png|gif|bmp|tiff?|webp|heic|zip)\b", re.I)
+_OUR_DOC = re.compile(r"(?:^|.*[\s'])(?:(?:waiting|printed|kept) )?"
+                      r"(?:\d{8}-\d{6}(?:-\d+)?|incoming|WorkFile|ReportViewer)"
+                      r"(?: \(\d+\))?", re.I | re.S)
+_LEVEL = re.compile(r".*\b(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\b:? ?", re.S)
 
 
 @dataclass
@@ -78,11 +89,12 @@ class Scrub:
     def __call__(self, text: str) -> str:
         for raw, alias in sorted(self.paths, key=lambda p: -len(p[0])):
             if raw:
-                text = re.sub(re.escape(raw).replace(r"\\", r"[\\/]"), lambda _m, a=alias: a, text, flags=re.I)
+                text = re.sub(re.escape(raw).replace(r"\\", r"[\\/]+"), lambda _m, a=alias: a, text, flags=re.I)
         for s in sorted((s for s in self.secrets if s and len(s) >= 4), key=len, reverse=True):
             text = text.replace(s, "<private>")
         for n in sorted((n for n in self.names if n and len(n) >= 3), key=len, reverse=True):
             text = re.sub(r"(?<!\w)" + re.escape(n) + r"(?!\w)", "<name>", text, flags=re.I)
+        text = _DOC.sub(_doc, text)
         out, last = [], 0
         for m in _KEEP.finditer(text):   # mask between the digits worth keeping, keep those as they are
             out.append(_mask(text[last:m.start()]))
@@ -92,8 +104,18 @@ class Scrub:
         return "".join(out)
 
 
+def _doc(m: re.Match) -> str:
+    """A document's name (and its folders) hidden, its kind kept; see _DOC."""
+    folder, name, ext = m.group(1) or "", m.group(2), m.group(3)
+    if _OUR_DOC.fullmatch(name):
+        return m.group(0) if not folder else f"<folder>\\{name}.{ext}"
+    level = None if folder else _LEVEL.match(name)
+    return f"{'<folder>' + chr(92) if folder else ''}{level.group(0) if level else ''}<file>.{ext}"
+
+
 def _mask(text: str) -> str:
     text = _AMOUNT.sub("<amount>", text)
+    text = _PHONE.sub("<number>", text)
     text = _HEX.sub("<hex>", text)
     text = _IP.sub("<address>", text)
     return _LONG_NUMBER.sub("<number>", text)

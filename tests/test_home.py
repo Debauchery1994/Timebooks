@@ -191,5 +191,32 @@ class SnoozeAndNoticeTests(unittest.TestCase):
         h = home.build(_home_book(), ALL, TODAY, backup_warning="No backup yet")
         self.assertEqual([i.text for i in h.all_items if not i.kind], [])
 
+
+class SnoozeReviewTests(unittest.TestCase):
+    """Found in the full 1.10 review (12/22): some snoozed items never came back when they got worse."""
+
+    def test_a_worse_drive_or_backup_comes_back(self):
+        b = _home_book()
+        low = home.pc_notice("The drive D: is almost full (40 MB free).", "disk", late=False, state="low")
+        pc = home.snooze("", low, date(2027, 1, 30), TODAY)
+        less = home.pc_notice("The drive D: is almost full (38 MB free).", "disk", late=False, state="low")
+        self.assertEqual(home.build(b, set(), TODAY, notices=[less], pc_snoozes=pc).snoozed, 1)
+        worse = home.pc_notice("The drive D: is almost full (0.5 MB free).", "disk", state="critical")
+        self.assertIn(worse, home.build(b, set(), TODAY, notices=[worse], pc_snoozes=pc).reminders)
+
+        def backups(text, snoozes=""):
+            return [i for i in home.build(b, set(), TODAY, backup_warning=text, pc_snoozes=snoozes).reminders
+                    if i.kind == "backup"]
+        pc = home.snooze("", backups("Last backup 8 days ago")[0], date(2027, 1, 30), TODAY)
+        self.assertEqual(backups("Last backup 9 days ago", pc), [])            # the same warning a day later
+        self.assertEqual(len(backups("Backup folder not connected", pc)), 1)
+
+    def test_a_pc_notice_snoozed_in_the_workbook_hides_nothing_on_another_pc(self):
+        b = _home_book()
+        n = home.pc_notice("The drive D: is almost full.", "disk", state="low")
+        b.company.home_snoozes = home.snooze("", n, date(2027, 1, 30), TODAY)
+        self.assertIn(n, home.build(b, set(), TODAY, notices=[n]).reminders)
+
+
 if __name__ == "__main__":
     unittest.main()

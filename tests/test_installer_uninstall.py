@@ -231,5 +231,63 @@ class BrokenCopyTests(unittest.TestCase):
         self.assertIn("TimeBooks.exe is missing", (out / "report.md").read_text(encoding="utf-8"))
         self.assertIn("Updated to 1.9.0", (out / "update-log.txt").read_text(encoding="utf-8"))
 
+    def test_the_report_hides_names_from_the_workbook(self) -> None:
+        import json
+        from timecard.models import Company, Vendor
+        from timecard.storage import TimecardBook
+        portable = self.root / "USB" / "TimeBooks Portable"
+        data = installer.paths.portable_data_dir(portable)
+        (data / "Settings").mkdir(parents=True)
+        b = TimecardBook.new(Company(year=2026, company_name="Acme Auto"))
+        b.vendors["V1"] = Vendor("V1", "Ace Glass")
+        b.save(data / "Acme Auto 2026.xlsx")
+        (data / "Settings" / "settings.json").write_text(
+            json.dumps({"last_workbook": str(data / "Acme Auto 2026.xlsx")}), encoding="utf-8")
+        (data / "Settings" / "app.log").write_text(
+            '2026-12-07 17:05:00,000 INFO Opened "Acme Auto 2026.xlsx"; check to Ace Glass\n', encoding="utf-8")
+        out, _rid, _text = installer.broken_report(portable, True)
+        log = (out / "timebooks-log.txt").read_text(encoding="utf-8")
+        self.assertIn("2026-12-07 17:05:00,000 INFO Opened", log)
+        self.assertNotIn("Acme", log)
+        self.assertNotIn("Ace", log)
+
+
+class OpenOrUnknownTests(unittest.TestCase):
+    """Review 12/22: "Windows can't say" is not "closed", and an update never replaces a TimeBooks that's open."""
+
+    setUp = UninstallTests.setUp
+
+    def test_unknown_is_asked_about(self) -> None:
+        box = mock.Mock()
+        box.askokcancel.side_effect = [False, True]
+        with mock.patch.object(installer, "process_images", return_value=None):
+            self.assertIsNone(installer.running_from(self.install_dir))
+            self.assertFalse(installer.ask_closed(self.install_dir, "removed", box))
+            self.assertTrue(installer.ask_closed(self.install_dir, "removed", box))
+            with mock.patch.object(sys, "argv", ["Uninstall.exe", "--uninstall", "--silent"]), \
+                    self.assertRaises(SystemExit) as stop:
+                installer.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertTrue(self.install_dir.exists())
+
+    def test_open_waits_for_retry(self) -> None:
+        box = mock.Mock()
+        box.askretrycancel.return_value = True
+        exe = str(self.install_dir / "TimeBooks.exe")
+        with mock.patch.object(installer, "process_images", side_effect=[[(5, exe)], []]):
+            self.assertTrue(installer.ask_closed(self.install_dir, "changed", box))
+        self.assertIn("changed yet", box.askretrycancel.call_args[0][1])
+
+    def test_an_update_leaves_an_open_timebooks_alone(self) -> None:
+        exe = self.install_dir / "TimeBooks.exe"
+        with mock.patch.dict(os.environ, {"TIMEBOOKS_SETTINGS_DIR": ""}), \
+                mock.patch.object(installer, "installed_settings_dir", return_value=self.root / "Settings"), \
+                mock.patch.object(installer, "process_images", return_value=[(5, str(exe))]), \
+                mock.patch.object(installer, "install") as inst, self.assertRaises(RuntimeError):
+            installer.update(exe, retries=2, delay_s=0)
+        inst.assert_not_called()
+        self.assertEqual(exe.read_text(), "app")
+
+
 if __name__ == "__main__":
     unittest.main()

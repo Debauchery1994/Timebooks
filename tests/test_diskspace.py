@@ -85,5 +85,21 @@ class FullDriveSaveTests(unittest.TestCase):
             self.assertEqual(TimecardBook.load(path).company.company_name, "Acme")
 
 
+class BackupsAreNotOldCopiesTests(unittest.TestCase):
+    def test_nothing_to_clear_when_the_backup_folder_is_the_workbooks_own(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            wb, usb = Path(d) / "Shop.xlsx", Path(d) / "usb"
+            wb.write_bytes(b"x")
+            usb.mkdir()
+            folder = backup.backup_folder(d, wb)
+            folder.mkdir(parents=True)
+            for day in range(1, 7):
+                (folder / f"Shop 2026-12-0{day} 120000.xlsx").write_bytes(b"y")
+            self.assertEqual(ds.old_copies(wb, backup_dir=d), [])
+            self.assertEqual(ds.old_copies(wb, backup_dir=str(Path(d) / "usb" / "..")), [])   # another way to write it
+            self.assertEqual(len(ds.old_copies(wb, backup_dir=usb)), 3)
+            self.assertEqual(len(ds.old_copies(wb, backup_dir="")), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

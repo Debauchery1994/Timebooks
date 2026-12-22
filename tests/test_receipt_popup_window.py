@@ -87,7 +87,7 @@ check("shows once the list closes", shown == [True])
 # 2. another receipt while the pop-up's own list is open: counted, and the pop-up isn't raised over the list
 def own_list(d):
     raised = []
-    d.bring_to_front = lambda: raised.append(1)
+    d.bring_to_front = lambda focus=True: raised.append(focus)
     app.tk.call("ttk::combobox::Post", d.w["paid"])
     d.set_waiting(1)
     check("own list open: counted, not raised", d.v_waiting.get().startswith("1 more") and not raised)

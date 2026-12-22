@@ -9,8 +9,8 @@ Rules:
 - A feature that's turned off (Company Settings > Features) shows nothing.
 - Late first, then by date. "Soon" is within the next DAYS_AHEAD days.
 - Each item has a kind and a subject (`key`) so its Open can go straight to the work (1.10, ui/home_tab.py) and it
-  can be snoozed. A snooze (kept in the workbook, Company `home_snoozes`) hides the item until its date, or until the
-  item changes (a different amount or due date). Snoozed items are counted in the hidden-items note, late ones
+  can be snoozed. A snooze (kept in the workbook, Company `home_snoozes`; for PC_KINDS in this PC's settings) hides the item until its date, or until the
+  item changes (a different amount or due date, or `state`). Snoozed items are counted in the hidden-items note, late ones
   separately, so nothing disappears without a trace.
 - Notices about this PC (a drive almost full, the receipt pop-up not working) come in from the window as `notices`
   and show under Reminders; they need no tab.
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
@@ -49,6 +50,7 @@ class Item:
     amount: Decimal | None = None
     kind: str = ""               # what it is, for Open and Snooze (1.10): "drafts", "repeat", "vendor_bills", ...
     ref: str = ""                # which one: a recurring / vendor / account ID, a period start, a quarter
+    state: str = ""              # what else a snooze must notice changing, when there's no amount or date to go by
 
     @property
     def key(self) -> str:
@@ -56,8 +58,10 @@ class Item:
 
     @property
     def fingerprint(self) -> str:
-        """What a snooze remembers: the item comes back when this changes (a larger amount, a new due date)."""
-        return f"{self.amount if self.amount is not None else ''}|{self.when.isoformat() if self.when else ''}"
+        """What a snooze remembers: the item comes back when this changes (a larger amount, a new due date, a
+        drive gone from low to critical)."""
+        return (f"{self.amount if self.amount is not None else ''}|{self.when.isoformat() if self.when else ''}"
+                + (f"|{self.state}" if self.state else ""))
 
 
 @dataclass
@@ -181,7 +185,8 @@ def _reminders(book: "TimecardBook", today: date, open_areas: set[str], backup_w
     co = book.company
     out = []
     if backup_warning:
-        out.append(Item(f"Backups: {backup_warning}. Settings > Backups.", "backup", LATE, kind="backup"))
+        out.append(Item(f"Backups: {backup_warning}. Settings > Backups.", "backup", LATE, kind="backup",
+                        state=re.sub(r"\d+", "#", backup_warning)))   # not each day "8 days ago" becomes "9"
     if "accounts" in open_areas:
         # last month's statement, once it's usually in (the 10th), within the workbook's year
         last_month_end = today.replace(day=1) - timedelta(days=1)
@@ -212,14 +217,17 @@ def _reminders(book: "TimecardBook", today: date, open_areas: set[str], backup_w
             out.append(Item(f"1099-NECs for {co.year}: {_plural(len(over), 'person')} at or over the threshold"
                             + (f"; no W-9 yet from {', '.join(no_w9)}" if no_w9 else "")
                             + ". Reports > 1099 Reference Sheet.", "dashboard" if "dashboard" in open_areas else "",
-                            _soon(due_1099, today), due_1099, kind="1099"))
+                            _soon(due_1099, today), due_1099, kind="1099",
+                            state=f"{len(over)}/{len(no_w9)}"))
     return out
 
 
 def build(book: "TimecardBook", open_areas: set[str], today: date | None = None, backup_warning: str = "",
-          last_backup_iso: str = "", statements_exported: str = "", notices: list[Item] | None = None) -> Home:
+          last_backup_iso: str = "", statements_exported: str = "", notices: list[Item] | None = None,
+          pc_snoozes: str = "") -> Home:
     """Home for `today` (default: the real today). `open_areas` = the lock keys of the tabs that aren't locked;
-    `notices` = Reminders about this PC from the window (pc_notice)."""
+    `notices` = Reminders about this PC from the window (pc_notice); `pc_snoozes` = the snoozes of PC_KINDS, from this
+    PC's settings."""
     today = today or date.today()
     co = book.company
     h = Home(today)
@@ -233,7 +241,8 @@ def build(book: "TimecardBook", open_areas: set[str], today: date | None = None,
     if co.use_expenses and "accounts" in open_areas:
         h.balances = [Balance(a.name, money.balance(book, a.account_id))
                       for a in sorted(book.accounts.values(), key=lambda a: a.name.lower()) if a.active]
-    snoozes = read_snoozes(co.home_snoozes)
+    snoozes = {**{k: v for k, v in read_snoozes(co.home_snoozes).items() if k.split(":")[0] not in PC_KINDS},
+               **read_snoozes(pc_snoozes)}
     for name, items in (("waiting", _waiting(book, open_areas)), ("coming_due", _coming_due(book, today, open_areas)),
                         ("reminders", _reminders(book, today, open_areas, backup_warning, last_backup_iso,
                                                  statements_exported) + list(notices or []))):
@@ -250,9 +259,13 @@ def build(book: "TimecardBook", open_areas: set[str], today: date | None = None,
 
 # --------------------------------------------------------------------------- this PC, and snoozes (1.10)
 
-def pc_notice(text: str, kind: str, late: bool = True) -> Item:
-    """A Reminder about this PC (the drive almost full, the receipt pop-up not working): no tab, no figures."""
-    return Item(text, "", LATE if late else SOON, kind=kind)
+PC_KINDS = ("backup", "disk", "popup")   # about this PC, not the business: their snoozes stay in its settings
+
+
+def pc_notice(text: str, kind: str, late: bool = True, state: str = "") -> Item:
+    """A Reminder about this PC (the drive almost full, the receipt pop-up not working): no tab, no figures. `state`:
+    a snoozed one comes back when it changes."""
+    return Item(text, "", LATE if late else SOON, kind=kind, state=state)
 
 
 SNOOZE_CHOICES = (("1 day", 1), ("1 week", 7))
@@ -284,7 +297,3 @@ def snooze(text: str, it: Item, until: date, today: date) -> str:
     data = {k: v for k, v in read_snoozes(text).items() if str(v.get("until", "")) > today.isoformat()}
     data[it.key] = {"until": until.isoformat(), "fp": it.fingerprint}
     return json.dumps(data, sort_keys=True)
-
-
-def unsnooze_all(text: str) -> str:
-    return ""

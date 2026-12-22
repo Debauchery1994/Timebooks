@@ -177,22 +177,35 @@ def before_update(workbook: str | Path, dest_root: str | Path, version: str, key
     folder = backup_folder(dest_root, src)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{src.stem} {BEFORE_UPDATE} {version}"
-    for old in folder.glob(f"{src.stem} {BEFORE_UPDATE} *"):   # one at a time: the latest update's
-        old.unlink(missing_ok=True)
+    earlier = _before_updates(dest_root, src)
     if key is not None:
         target = folder / f"{name}{ENCRYPTED_SUFFIX}"
         _write_atomic(target, encrypt(src.read_bytes(), key))
     else:
         target = folder / f"{name}.xlsx"
         _write_atomic(target, src.read_bytes())
+    for old in earlier:   # one at a time, the latest update's; the old one goes only once the new one is there
+        if old != target:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
     return target
 
 
-def before_update_copy(dest_root: str | Path, workbook: str | Path) -> Path | None:
-    """The "before update" copy of `workbook` in the backup folder, if there is one."""
+def _before_updates(dest_root: str | Path, workbook: str | Path) -> list[Path]:
     folder = backup_folder(dest_root, workbook)
-    found = sorted(folder.glob(f"{Path(workbook).stem} {BEFORE_UPDATE} *")) if folder.is_dir() else []
-    return found[-1] if found else None
+    if not folder.is_dir():
+        return []
+    return [p for ext in (".xlsx", ENCRYPTED_SUFFIX)
+            for p in folder.glob(f"{Path(workbook).stem} {BEFORE_UPDATE} *{ext}") if p.is_file()]
+
+
+def before_update_copy(workbook: str | Path, *dest_roots: str | Path) -> Path | None:
+    """The newest "before update" copy of `workbook` in any of these backup folders (TimeBooks puts it in the backup
+    folder, Setup may have put it beside the workbook), if there is one."""
+    found = [p for root in dict.fromkeys(str(r) for r in dest_roots if r) for p in _before_updates(root, workbook)]
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
 def backup_receipts(workbook: str | Path, dest_root: str | Path, key: BackupKey | None = None) -> int:
@@ -255,18 +268,30 @@ def restore_receipts(root: str | Path, stem: str, workbook: str | Path, password
 
 def backup_stem(path: str | Path) -> str:
     """The workbook name a backup file was made from ("Shop Timecards 2026 2026-11-01 093000.tbk" -> "Shop Timecards
-    2026"), or the file's own name for any other file."""
-    m = re.fullmatch(r"(.+) \d{4}-\d{2}-\d{2} \d{6}", Path(path).stem)
+    2026"; also "Shop 2026 before update to 1.10.0.xlsx"), or the file's own name for any other file."""
+    m = re.fullmatch(rf"(.+) (?:\d{{4}}-\d{{2}}-\d{{2}} \d{{6}}|{BEFORE_UPDATE} \d[\w.]*)", Path(path).stem)
     return m.group(1) if m else Path(path).stem
 
 
+def backup_time(path: str | Path) -> str:
+    """When a backup was made, "2026-11-01 093000": from its name, else (a "before update" copy) from the file."""
+    m = re.search(r"\d{4}-\d{2}-\d{2} \d{6}$", Path(path).stem)
+    if m:
+        return m.group(0)
+    try:
+        return f"{datetime.fromtimestamp(Path(path).stat().st_mtime):%Y-%m-%d %H%M%S}"
+    except OSError:
+        return "0000-00-00 000000"
+
+
 def all_backups(dest_root: str | Path) -> list[Path]:
-    """Every workbook backup in the backup folder (all workbooks), newest first."""
+    """Every workbook backup in the backup folder (all workbooks, "before update" copies too), newest first."""
     root = backup_root(dest_root)
     if not root.is_dir():
         return []
-    found = [p for d in root.iterdir() if d.is_dir() for p in list_backups(dest_root, d.name)]
-    return sorted(found, key=lambda p: p.stem[-17:], reverse=True)
+    found = [p for d in root.iterdir() if d.is_dir()
+             for p in list_backups(dest_root, f"{d.name}.xlsx") + _before_updates(dest_root, f"{d.name}.xlsx")]
+    return sorted(found, key=backup_time, reverse=True)
 
 
 STALE_DAYS = 7

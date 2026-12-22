@@ -135,5 +135,37 @@ class OtherTests(unittest.TestCase):
                     os.environ["TIMEBOOKS_SETTINGS_DIR"] = old
 
 
+class FileNameTests(unittest.TestCase):
+    """Review 12/22: files named after customers and businesses stayed in the log, above all without a workbook."""
+
+    def test_document_names_and_folders_go(self) -> None:
+        scrub = pr.scrub_for(None, None, home=r"C:\Users\Jo")
+        for line in (
+                r"2026-12-07 17:13:41,123 INFO Opened C:\Users\Jo\Documents\Acme Auto\Acme Auto Timecards 2026.xlsx",
+                r"2026-12-07 17:13:41,123 INFO Opened E:\Acme Auto\Acme Auto 2026.xlsx",
+                "2026-12-07 17:13:41,123 INFO Invoice \"Richard Berry invoice.pdf\" moved to Done",
+                "2026-12-07 17:13:41,123 INFO Receipt pop-up filled from \"O'Brien Berry.PDF\": its text",
+                "2026-12-07 17:13:41,123 WARNING Invoice Richard Berry.pdf couldn't be read with OCR",
+                r"2026-12-07 17:13:41,123 ERROR No such file: 'C:\\Users\\Jo\\Acme Auto\\Richard Berry.jpg'",
+                "2026-12-07 17:13:41,123 INFO called 555.123.4567, (555) 123-4567 and 555-123-4567"):
+            out = scrub(line)
+            for private in ("acme", "berry", "brien", "\\jo\\", "4567", "555"):
+                self.assertNotIn(private, out.lower(), line)
+            self.assertTrue(out.startswith("2026-12-07 17:13:41,123 "), out)   # when it happened stays
+
+    def test_another_workbook_and_an_unknown_customer(self) -> None:
+        scrub = pr.scrub_for(full_book(), WB, home=HOME)
+        out = scrub(HOME + r"\Documents\TimeBooks\Other Shop Inc Timecards 2025.xlsx and \"Zed Young.pdf\"")
+        self.assertNotIn("Other Shop", out)
+        self.assertNotIn("Zed", out)
+
+    def test_what_helps_stays(self) -> None:
+        scrub = pr.scrub_for(None, None, home=r"C:\Users\Jo")
+        for line in ('Receipt captured "waiting 20261207-171341-123456.pdf" (84123 bytes)',
+                     'filled from "WorkFile (1).pdf": its text', "TimeBooks 1.10.0 on Windows (10.0.26100)",
+                     '  File "timecard/ui/app.py", line 782, in poll'):
+            self.assertEqual(scrub(line), line)
+
+
 if __name__ == "__main__":
     unittest.main()

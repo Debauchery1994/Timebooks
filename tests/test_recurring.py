@@ -91,7 +91,7 @@ class WhenDueTests(unittest.TestCase):
         self.assertEqual(expenses.due_drafts([r], [], date(2026, 4, 30)), [])
         self.assertEqual(r.next_date, date(2026, 3, 15))                     # still due: Home shows it late
         self.assertEqual(expenses.coming_due([r], date(2026, 4, 30)), [r])
-        far = Expense("X0001", date(2026, 3, 26), vendor="power co", amount=Decimal("151.20"))   # 11 days after
+        far = Expense("X0001", date(2026, 3, 4), vendor="power co", amount=Decimal("151.20"))   # 11 days before
         self.assertEqual(expenses.due_drafts([r], [far], date(2026, 4, 30)), [])
         self.assertEqual(r.next_date, date(2026, 3, 15))
         paid = Expense("X0002", date(2026, 3, 10), vendor="Power Co", amount=Decimal("151.20"))   # 5 days early
@@ -169,7 +169,7 @@ class EditAndDeleteTests(unittest.TestCase):
                       amount=Decimal("1200"), payment_method="Check", account_id="A02")
         r = expenses.recurring_for_vendor("Landlord", [old], "R001", date(2026, 5, 1))
         self.assertEqual((r.category, r.amount, r.payment_method, r.account_id, r.next_date),
-                         ("Rent (property)", Decimal("1200"), "Check", "A02", date(2026, 3, 3)))
+                         ("Rent (property)", Decimal("1200"), "Check", "A02", date(2026, 5, 3)))   # not March: it's May
         new = expenses.recurring_for_vendor("New Co", [old], "R002", date(2026, 5, 1))
         self.assertEqual((new.vendor, new.next_date, new.amount), ("New Co", date(2026, 6, 1), Decimal("0")))
 
@@ -232,6 +232,58 @@ class ListActionTests(unittest.TestCase):
             self.assertEqual(r.next_date, date(2027, 1, 1))
             added = expenses.due_drafts([r], [], date(2027, 1, 5), year=2027)
             self.assertEqual([e.expense_date for e in added], [date(2027, 1, 1)])
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Found in the full 1.10 review (12/22)."""
+
+    def test_the_date_typed_is_the_date_saved(self) -> None:
+        was = Recurring("R001", "Rent", next_date=date(2027, 1, 22), day=22)
+        self.assertEqual(expenses.typed_due(date(2027, 1, 1), "Monthly", "22", was), (date(2027, 1, 1), 1))
+        self.assertEqual(expenses.typed_due(date(2026, 12, 28), "Monthly", "22", was), (date(2026, 12, 28), 28))
+        self.assertEqual(expenses.typed_due(date(2027, 1, 22), "Monthly", "5", was), (date(2027, 1, 5), 5))
+        self.assertEqual(expenses.typed_due(date(2027, 1, 22), "Monthly", "", was), (date(2027, 1, 22), 22))
+        end = Recurring("R001", "Rent", next_date=date(2026, 2, 28), day=31)   # nothing changed: still month ends
+        self.assertEqual(expenses.typed_due(date(2026, 2, 28), "Monthly", "31", end), (date(2026, 2, 28), 31))
+
+    def test_make_this_repeat_never_starts_in_the_past(self) -> None:
+        old = Expense("X0001", date(2026, 3, 5), vendor="Rent Co", amount=Decimal("500"))
+        today = date(2026, 12, 22)
+        r = expenses.recurring_for_vendor("Rent Co", [old], "R001", today)
+        self.assertEqual(r.next_date, date(2027, 1, 5))
+        r.when_due = expenses.RECORD
+        self.assertEqual(expenses.due_drafts([r], [old], today), [])
+
+    def test_counting_what_a_past_date_adds_changes_nothing(self) -> None:
+        r = Recurring("R001", "Rent Co", amount=Decimal("500"), next_date=date(2026, 4, 5), day=5,
+                      when_due=expenses.RECORD)
+        self.assertEqual(len(expenses.added_at_once(r, [], date(2026, 12, 22), None, 2026)), 9)
+        self.assertEqual(r.next_date, date(2026, 4, 5))
+
+    def test_a_locked_tab_says_no_names_or_amounts(self) -> None:
+        r = Recurring("R001", "Power Co", amount=Decimal("140"), next_date=date(2026, 3, 1), when_due=expenses.RECORD)
+        text = expenses.added_message(expenses.due_drafts([r], [], date(2026, 3, 1)), private=True)
+        self.assertEqual(text, "1 repeating expense came due and was added (Expenses tab).")
+
+    def test_reminders_paid_late_every_month_keep_up(self) -> None:
+        r = Recurring("R001", "Phone", amount=Decimal("90"), next_date=date(2026, 3, 1), day=1,
+                      when_due=expenses.REMIND)
+        paid = [Expense(f"X{m:04d}", date(2026, m, 12), vendor="Phone", amount=Decimal("90")) for m in range(3, 13)]
+        expenses.due_drafts([r], paid, date(2026, 12, 22))
+        self.assertEqual(r.next_date, date(2027, 1, 1))
+        r.next_date = date(2026, 3, 1)
+        expenses.due_drafts([r], paid[:1], date(2026, 12, 22))
+        self.assertEqual(r.next_date, date(2026, 4, 1))   # one payment, one bill
+
+    def test_a_bill_moved_out_of_a_closed_month_doesnt_hide_the_next_one(self) -> None:
+        r = Recurring("R001", "Cleaner", amount=Decimal("50"), every="Weekly", next_date=date(2026, 3, 25))
+        closed = date(2026, 3, 31)
+        first = expenses.due_drafts([r], [], date(2026, 3, 31), closed)
+        self.assertEqual([e.expense_date for e in first], [date(2026, 4, 1)])
+        second = expenses.due_drafts([r], first, date(2026, 4, 1), closed)
+        self.assertEqual([(e.expense_date, e.memo) for e in second], [(date(2026, 4, 1), "")])
+        r.next_date = date(2026, 3, 25)                                        # and neither is added again
+        self.assertEqual(expenses.due_drafts([r], first + second, date(2026, 4, 1), closed), [])
 
 
 if __name__ == "__main__":

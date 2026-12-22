@@ -36,6 +36,15 @@ def next_sale_id(items: list[Sale]) -> str:
     return next_id("S", (s.sale_id for s in items), 5)
 
 
+def add_sale(items: list[Sale], s: Sale) -> Sale:
+    """Put a new sale in the list. Its ID was picked when its form opened; if another sale took that one meanwhile (the
+    receipt pop-up was minimized), it gets the next free one: two sales with one ID stop the Sales tab drawing."""
+    if any(x.sale_id == s.sale_id for x in items):
+        s.sale_id = next_sale_id(items)
+    items.append(s)
+    return s
+
+
 def default_sale_date(year: int, today: date | None = None) -> date:
     """The date a new sale starts on: today when it's in the workbook's year, else Dec 31 of that year."""
     today = today or date.today()

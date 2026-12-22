@@ -114,9 +114,13 @@ Put it in the **lowest layer that every caller can import**:
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
 | Is a list dropped down somewhere? | `ui.common.list_open(root)` (1.10) |
 | A form in a dialog that may be taller than the screen | `ScrollFrame(f, fit_width=True)`, then `fit_screen()` once it's filled in (1.10) |
+| A "Paid from" list | `ui.common.account_choices(book, keep_id)` (1.10) |
+| Is a Windows message or file window open over this window? | `ui.common.window_disabled(w)` (1.10) |
+| Add a new sale | `sales.add_sale(items, sale)` (never `append`: its ID may be taken by now, 1.10) |
+| Start another TimeBooks program; a message with no window; wait for a program to close | `previous_version.own_env`, `say`, `wait_for_exit` (1.10) |
 | Is a window of ours holding the grab? (never `grab_current()` alone: it raises with a list dropped down) | `ui.common.grab_open(root)` (1.10) |
 | Free space before writing to the drive | `diskspace.check(path, portable)`, `diskspace.warning`, `diskspace.before_save` (1.10) |
-| A Home reminder about this PC | `home.pc_notice(text, kind)` from `App.pc_notices()` (1.10) |
+| A Home reminder about this PC | `home.pc_notice(text, kind, state=…)` from `App.pc_notices()` (1.10) |
 | What's set up on this PC; why the receipt pop-up can't work | `setup_check.rows(facts)`, `setup_check.popup_problem(facts)`, facts from `App.setup_facts()` (1.10) |
 | Text that leaves the PC (a report, a link) | through `problem_report.Scrub` (`scrub_for(book, workbook)`), never raw (1.10) |
 | Read an invoice PDF (text, else OCR); which PDF to fill from; keep it after | `invoice_import.read_any`, `invoice_import.choose`, `invoice_import.file_away` (1.10) |
@@ -317,3 +321,8 @@ When you add a shared helper, add it to this list in the same change.
 | 1.10 | TimeBooks froze at the shop (12/18): a list dropped down made every look for a receipt fail, 3 times a second; and a pop-up whose invoice couldn't be read stayed half-open, holding the grab | 4.3 a window holding the grab is always one the user can answer; 4.4 an `after()` loop waits longer after an error |
 | 1.10 | The Repeating Expenses table was 4 times as wide at 200% text: its columns were scaled twice | 4.3 plain column widths |
 | 1.10 | "Paid within 10 days" let one payment clear two weekly bills | a window around a due date is less than half the period |
+| 1.10 | Clearing old receipts removed every file in a "Done" folder inside the owner's Downloads (found in review) | 4.1 delete only files the app put there, from a list it keeps; never everything in a folder the owner chose |
+| 1.10 | The repeating form's filled-in "Day of the month" overrode the date the owner typed (found in review) | a field the app filled in never overrides one the owner typed |
+| 1.10 | A sale added behind the minimized pop-up got the same ID, and the Sales tab stopped drawing (found in review) | an ID is settled when the record is added, not when its form opens |
+| 1.10 | The problem report hid names from the workbook but not file names, and Setup's had no workbook to go by (found in review) | what leaves the PC hides by kind (any document's name), not only by a list of known names |
+| 1.10 | Closing TimeBooks with the pop-up open filed the receipt as skipped (found in review) | a window that went away isn't an answer |

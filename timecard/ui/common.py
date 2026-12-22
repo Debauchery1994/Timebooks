@@ -565,15 +565,27 @@ def app_busy(root: tk.Misc) -> bool:
     Windows dialog (messagebox, Open / Save As) has disabled the main window. Tk timers keep running under Windows
     dialogs and they take no grab, so grab_current() alone isn't enough. Check this before popping up anything
     unasked."""
-    if grab_open(root):
-        return True
+    return grab_open(root) or window_disabled(root)
+
+
+def window_disabled(w: tk.Misc) -> bool:
+    """Whether a Windows dialog (messagebox, Open / Save As) is open over this window: Windows disables it meanwhile."""
     if sys.platform == "win32":
         try:
             import ctypes
-            return not ctypes.windll.user32.IsWindowEnabled(int(root.winfo_toplevel().wm_frame(), 16))
+            return not ctypes.windll.user32.IsWindowEnabled(int(w.winfo_toplevel().wm_frame(), 16))
         except (tk.TclError, ValueError, OSError):
             return False
     return False
+
+
+def account_choices(book, keep_id: str = "") -> list[tuple[str, str]]:
+    """(ID, name) for a "Paid from" list: "(not said)", then the active accounts by name with their last 4 digits, and
+    `keep_id` even when it's no longer active."""
+    accts = sorted((a for a in book.accounts.values() if a.active or a.account_id == keep_id),
+                   key=lambda a: a.name.lower()) if book is not None else []
+    return [("", "(not said)")] + [(a.account_id, a.name + (f" \u00b7\u00b7{a.last4}" if a.last4 else ""))
+                                   for a in accts]
 
 
 # --------------------------------------------------------------------------- settings
@@ -928,4 +940,12 @@ class ModalDialog(tk.Toplevel):
 
     def show(self):
         self.wait_window(self)
+        # opened from another dialog: that one is modal again (Tk doesn't give a grab back by itself, and the main
+        # window would take clicks behind an open list, 1.10)
+        try:
+            below = self.master.winfo_toplevel()
+            if isinstance(below, ModalDialog) and below.winfo_viewable() and not grab_open(below):
+                below.grab_set()
+        except tk.TclError:   # it's gone too
+            pass
         return self.result

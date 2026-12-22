@@ -55,7 +55,9 @@ class VendorChecksPanel(ttk.Frame):
     def refresh(self) -> None:
         if self.book is None:
             return
-        active = sorted((v for v in self.book.vendors.values() if v.active), key=lambda v: v.name.lower())
+        # one that's no longer active but still has bills to pay stays: Home lists those bills too
+        active = sorted((v for v in self.book.vendors.values() if v.active or vp.unpaid_bills(self.book, v)),
+                        key=lambda v: v.name.lower())
         cur = self.vendor_ids[self.cb_vendor.current()] if 0 <= self.cb_vendor.current() < len(self.vendor_ids) else ""
         self.vendor_ids = [v.vendor_id for v in active]
         self.cb_vendor["values"] = [v.name for v in active]
@@ -91,8 +93,10 @@ class VendorChecksPanel(ttk.Frame):
             return
         if vendor_id:
             self.refresh()
-            if vendor_id in self.vendor_ids:
-                self.cb_vendor.current(self.vendor_ids.index(vendor_id))
+            if vendor_id not in self.vendor_ids:   # never the vendor picked before, with their bills ticked
+                messagebox.showinfo("Pay Bills", "That vendor isn't on the Vendors list any more.", parent=self)
+                return
+            self.cb_vendor.current(self.vendor_ids.index(vendor_id))
         i = self.cb_vendor.current()
         v = self.book.vendors.get(self.vendor_ids[i]) if 0 <= i < len(self.vendor_ids) else None
         if v is None:

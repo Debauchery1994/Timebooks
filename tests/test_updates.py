@@ -228,6 +228,33 @@ class InstallerUpdateTests(unittest.TestCase):
         self.assertEqual((folder / "TimeBooks.exe").read_text(), "new exe")
         self.assertEqual(wb.read_text(), "workbook")
 
+    def test_updating_from_before_1_10_copies_the_workbook_first(self) -> None:
+        # 1.9.0 can't make the "before update" copy, and can't save a workbook 1.10 has saved (review 12/22)
+        import json
+        from timecard import backup
+        folder = self.root / "USB" / paths.PORTABLE_FOLDER
+        (folder / "_internal").mkdir(parents=True)
+        (folder / "TimeBooks.exe").write_text("old exe")
+        (folder / paths.PORTABLE_MARKER).write_text("portable")
+        data = paths.portable_data_dir(folder)
+        wb, dest = data / "Workbooks" / "Acme 2026.xlsx", self.root / "Backups"
+        for d in (wb.parent, data / "Settings", dest):
+            d.mkdir(parents=True)
+        wb.write_text("workbook")
+        settings = data / "Settings" / "settings.json"
+        settings.write_text(json.dumps({"last_workbook": str(wb), "backup_dir": str(dest)}))
+        installer.update(folder / "TimeBooks.exe", from_version="1.10.0")   # that one makes its own
+        self.assertIsNone(backup.before_update_copy(wb, dest, wb.parent))
+        installer.update(folder / "TimeBooks.exe")
+        copy = backup.before_update_copy(wb, dest)
+        self.assertEqual((copy.name, copy.read_text()),
+                         (f"Acme 2026 before update to {installer.VERSION}.xlsx", "workbook"))
+        copy.unlink()   # backups are encrypted: never a plain copy among them, but beside the workbook
+        settings.write_text(json.dumps({"last_workbook": str(wb), "backup_dir": str(dest), "backup_encrypt": True}))
+        installer.update(folder / "TimeBooks.exe")
+        self.assertIsNone(backup.before_update_copy(wb, dest))
+        self.assertIsNotNone(backup.before_update_copy(wb, wb.parent))
+
     def test_installed_copy_keeps_existing_shortcut_choices(self) -> None:
         desktop, start = self.root / "Desktop.lnk", self.root / "Start.lnk"
         start.write_text("lnk")   # Start Menu shortcut exists, Desktop one was removed by the user

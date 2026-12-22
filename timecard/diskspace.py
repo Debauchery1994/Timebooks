@@ -109,10 +109,18 @@ def before_save(space: Space) -> str:
             "damaged, but the save fails.\n\nMake room soon (Settings > Backups can clear old copies). Save now?")
 
 
-def old_copies(workbook: str | Path, keep: int = KEEP_NEWEST) -> list[Path]:
+def old_copies(workbook: str | Path, keep: int = KEEP_NEWEST, backup_dir: str | Path = "") -> list[Path]:
     """The copies TimeBooks keeps next to the workbook (its "TimeBooks Backups" folder there) beyond the newest
-    `keep`, oldest first: what can be cleared when space is short."""
+    `keep`, oldest first: what can be cleared when space is short. None when `backup_dir`, the owner's backup folder,
+    is that same place: those are the backups themselves."""
     from . import backup
+    if backup_dir:
+        try:
+            if backup.backup_folder(backup_dir, workbook).resolve() == \
+                    backup.backup_folder(Path(workbook).parent, workbook).resolve():
+                return []
+        except OSError:   # can't tell: never remove what may be the only backups
+            return []
     copies = backup.list_backups(Path(workbook).parent, workbook)   # newest first
     return list(reversed(copies[keep:]))
 
