@@ -112,6 +112,8 @@ Put it in the **lowest layer that every caller can import**:
 | A printer's port (is a printer there?) | `receipt_watch.printer_port(name)` ("" missing, None unknown) |
 | Is a tab's feature on? Its name? The backup warning | `App.tab_shown(tab)`, `App.tab_label(tab)`, `App.backup_warning()` |
 | Tell the user something happened | `App.status(msg)`; after a change `app.mark_dirty()` and `msg + app.save_hint()` |
+| Is a list dropped down somewhere? | `ui.common.list_open(root)` (1.10) |
+| A form in a dialog that may be taller than the screen | `ScrollFrame(f, fit_width=True)`, then `fit_screen()` once it's filled in (1.10) |
 | Is a window of ours holding the grab? (never `grab_current()` alone: it raises with a list dropped down) | `ui.common.grab_open(root)` (1.10) |
 | Free space before writing to the drive | `diskspace.check(path, portable)`, `diskspace.warning`, `diskspace.before_save` (1.10) |
 | A Home reminder about this PC | `home.pc_notice(text, kind)` from `App.pc_notices()` (1.10) |
@@ -166,6 +168,9 @@ When you add a shared helper, add it to this list in the same change.
   plain attributes in `apply()` *(1.3.0)*.
 - **MUST** — `apply()` checks everything and returns `False` with a message before setting `result`. It changes
   nothing outside the dialog; the caller saves the result.
+- **MUST** — a window that holds the grab is always one the user can see and answer. If making it fails it's
+  destroyed; a pop-up that can be hidden or minimized lets go of the grab meanwhile *(1.10)*.
+- **MUST** — table columns get plain widths, never `scaled()`: `apply_tk_colors` scales them *(1.10)*.
 - **SHOULD** — every dialog subclasses `ModalDialog`; custom button words go in `buttons()`.
 - **MUST** — every field and button can be reached at the largest text size on a small laptop screen: a long
   form scrolls (`ScrollFrame`; beside a list, `side_panel`; a stacked page, `scroll_page`), a button bar wraps
@@ -309,3 +314,6 @@ When you add a shared helper, add it to this list in the same change.
 | 1.8 | After setting up the TimeBooks printer the pop-up could stay off (Sales locked, or the dialog cancelled), so its receipts printed but were never asked about | a setup that needs a setting on turns it on itself, not through a dialog on a lockable tab |
 | 1.9 | Home (not lockable itself) kept showing money and names after the other tabs locked, until another tab was picked; with Vendors locked, its 1099 reminder still named vendors | 4.2 a tab that sums up lockable tabs is built again on every lock change (`App._locks_changed`), and a shared helper takes a flag per locked area, not one flag for several |
 | 1.10 | Windows Defender removed TimeBooks 9 seconds after the TimeBooks printer was set up on the shop PC (Trojan:Win32/Bearfoos.A!ml): the setup ran hidden, elevated PowerShell | 4.5 nothing that needs an administrator goes through PowerShell; TimeBooks does it itself through winspool |
+| 1.10 | TimeBooks froze at the shop (12/18): a list dropped down made every look for a receipt fail, 3 times a second; and a pop-up whose invoice couldn't be read stayed half-open, holding the grab | 4.3 a window holding the grab is always one the user can answer; 4.4 an `after()` loop waits longer after an error |
+| 1.10 | The Repeating Expenses table was 4 times as wide at 200% text: its columns were scaled twice | 4.3 plain column widths |
+| 1.10 | "Paid within 10 days" let one payment clear two weekly bills | a window around a due date is less than half the period |

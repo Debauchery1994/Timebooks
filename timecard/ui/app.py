@@ -58,6 +58,8 @@ from .yearlog_tab import YearLogTab
 
 SETTINGS_TEXT = "\u2699 Settings \u25be"   # the top bar's Settings button (1.10)
 SETTINGS_SHORT = "\u2699"
+RECEIPT_POLL_MS = 300       # how often the receipt pop-up looks for a printed receipt
+RECEIPT_RETRY_MS = 5_000    # and how long it waits after something went wrong
 
 
 class App(tk.Tk):
@@ -1920,11 +1922,11 @@ class App(tk.Tk):
             self.sales_tab.show_receipt_state(printer if self._receipt_watch else "", self._inbox is not None)
         self._schedule_receipt_poll()
 
-    def _schedule_receipt_poll(self) -> None:
+    def _schedule_receipt_poll(self, delay_ms: int = RECEIPT_POLL_MS) -> None:
         if self._receipt_job is None and (self._receipt_watch is not None or self._inbox is not None
                                           or self._receipt_pending or self._inbox_ask or self._inbox_busy):
             try:
-                self._receipt_job = self.after(300, self._receipt_poll)
+                self._receipt_job = self.after(delay_ms, self._receipt_poll)
             except tk.TclError:   # the app is closing
                 pass
 
@@ -1935,7 +1937,7 @@ class App(tk.Tk):
         pop-up does. It's rescheduled before a pop-up opens, so receipts printed to the TimeBooks printer still reach
         paper while the pop-up waits for an answer; the next pop-up waits for that one."""
         self._receipt_job = None
-        asking = False
+        asking = failed = False
         try:
             while True:
                 try:
@@ -1973,9 +1975,10 @@ class App(tk.Tk):
                 else:
                     self._receipt_pending -= 1
                     self.sales_tab.receipt_printed()
-        except tk.TclError:   # the app is closing
-            return
-        except Exception:  # noqa: BLE001 - one bad pop-up must not end the pop-up for the rest of the day
+        except Exception as exc:  # noqa: BLE001 - one bad pop-up must not end the pop-up for the rest of the day
+            if isinstance(exc, tk.TclError) and not self._alive():   # the app is closing
+                return
+            failed = True
             log.exception("Receipt pop-up failed")
             self.status("Receipt pop-up: something went wrong; see the log. The next receipt will ask again.",
                         error=True)
@@ -1983,7 +1986,14 @@ class App(tk.Tk):
         finally:
             if asking:
                 self._asking = False
-            self._schedule_receipt_poll()
+            # after a failure wait a while: on 12/17 and 12/18 the same error came back every 0.3 s
+            self._schedule_receipt_poll(RECEIPT_RETRY_MS if failed else RECEIPT_POLL_MS)
+
+    def _alive(self) -> bool:
+        try:
+            return bool(self.winfo_exists())
+        except tk.TclError:
+            return False
 
     # ----- the TimeBooks printer (1.8; receipt_printer.py, receipt_inbox.py)
     def timebooks_printer_state(self) -> str:

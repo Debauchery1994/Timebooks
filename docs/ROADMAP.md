@@ -51,6 +51,11 @@ checks, and keeping track of what the business spends and takes in, all in one w
 - Setting up the TimeBooks printer no longer runs a PowerShell script, so Windows security doesn't mistake it for
   something harmful
 - Uninstalling while TimeBooks is open asks you to close it first
+- **Repeating expenses** you can add, change and delete: recorded for you, added to check, or just a reminder
+- A **setup checklist**, and to-do items on Home that open the work itself and can be snoozed
+- **"Save this sale?"** always shows, fills itself in from the printed receipt, and never holds up the rest of TimeBooks
+- A warning before the drive fills up, and **going back** to the previous version after an update
+- **Report a Problem**, with names and amounts taken out
 
 ### 2.0 — Polish
 - Search everywhere

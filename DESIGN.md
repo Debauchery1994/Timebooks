@@ -714,14 +714,17 @@ stored (collect W-9s).
   - **Add it for me to check** (`check`, a bill that changes): added as a Draft, as every repeat was before 1.10;
     Home says "check the amount".
   - **Remind me only** (`remind`, paid by check): nothing is added. Home lists it under Coming due (late once past)
-    until an expense for that vendor is recorded within 10 days either side of the due date
-    (`expenses.paid_near`), then it moves to its next date.
+    until an expense for that vendor is recorded within 10 days either side of the due date (3 days for a weekly
+    one, 6 for every 2 weeks, so one payment never counts for two bills; `expenses.paid_near`), then it moves to its
+    next date.
 - `expenses.due_drafts` is the one rule for what comes due and how it's added; Home's Coming due uses
   `expenses.coming_due`. Each period is added at most once, dated its own due date, also when catching up after the
   workbook wasn't opened for a while. Weekly ones step 7 or 14 days from the last due date; monthly ones keep their day.
 - **Closed months**: nothing is ever added to a closed month. One due on or before `closed_through` is added on the
   first open day after it, with "(due MM/DD/YYYY; that month was closed)" in its memo. If the whole year is closed it
   isn't added (the owner closed the year as final).
+- **One workbook, one year**: a new year's workbook made in December carries over bills still due in December. Those
+  belong to the old workbook, so here they only move on to their first date in the new year (reminders still show).
 - Editing changes the future only: expenses already added are never touched. A deleted one's ID is never reused
   (`next_recurring_id` also looks at the IDs past expenses carry).
 - **Make this repeat**: Repeats on an expense's form (as before; added as "check"); Make This Repeat… on a vendor
@@ -824,7 +827,8 @@ stored (collect W-9s).
   replace (TimeBooks.exe and _internal; never data) to a **Previous version** folder: installed, next to the
   install folder (`%LOCALAPPDATA%\Programs\TimeBooks Previous version`); portable, inside TimeBooks Portable. Only one
   is kept; the next update replaces it. It's skipped when it would leave the drive with under 50 MB (the update
-  still goes ahead; Go Back isn't offered).
+  still goes ahead; Go Back isn't offered). A copy that fails partway (the drive filled up) is removed, and the exe is
+  copied last, so half a program is never offered.
 - Before starting Setup, TimeBooks copies the open workbook through the normal backup (the backup folder, encrypted
   when backups are; else beside the workbook) as "<workbook> before update to X.Y.Z" (`backup.before_update`). One
   such copy per workbook; it isn't pruned with the dated copies.
@@ -921,3 +925,19 @@ stored (collect W-9s).
   is removing it ([Errno 22]); it now resolves only the folder, once, so saving never touches the exe.
 - **Defender**: 1.10.0 should be submitted to Microsoft as a false positive before release (owner, by hand:
   https://www.microsoft.com/wdsi/filesubmission). Items 3 and 10 take away the PowerShell setup and add Go Back.
+
+## 1.10: Freezing when a drop-down is open (12/18)
+- The shop's window froze after a receipt printed while a list was dropped down (1.9.0). Every look for a receipt
+  failed (KeyError 'popdown') and tried again 0.3 seconds later. `grab_open` (above) fixes that: the receipt waits, and
+  the pop-up shows once the list closes.
+- Nothing about the pop-up can hold the main window any more:
+  - A window that fails while it's being made is destroyed (`ModalDialog`), never left behind hidden or holding the grab.
+  - An invoice that can't be read, for any reason, still opens "Save this sale?" to be typed in. Before, the
+    half-opened window stayed and kept the main window from taking clicks until TimeBooks was restarted.
+  - Minimized or hidden, the pop-up lets the main window take clicks; shown again, it's modal again.
+  - A second receipt doesn't raise the pop-up over its own open list.
+  - After an error the receipt check waits 5 seconds (`RECEIPT_RETRY_MS`), not 0.3.
+- Dialogs are never bigger than the screen: the buttons keep their room, tables scroll sideways, and "Save this sale?"
+  scrolls. At 200% text on a 1366x768 screen its Save and Skip were below the bottom edge.
+- `tests/test_receipt_popup_window.py` drives all of this in the real window (in its own process; it shows for a few
+  seconds, and is skipped where there's no screen).

@@ -589,8 +589,7 @@ class RecurringEditDialog(ModalDialog):
         ttk.Label(g, text="Changes here apply from the next time it comes due. Expenses already added stay as they "
                   "are.", style="Muted.TLabel", wraplength=scaled(380)).grid(row=11, column=0, columnspan=2,
                                                                             sticky="w", pady=(8, 0))
-        g.update_idletasks()
-        sf.canvas.configure(height=min(g.winfo_reqheight(), max(self.winfo_screenheight() - scaled(220), 200)))
+        sf.fit_screen()
         return self.w["vendor"]
 
     def apply(self) -> bool:
@@ -643,12 +642,12 @@ class RecurringDialog(ModalDialog):
         self.tree = ttk.Treeview(f, columns=[c[0] for c in self.COLS], show="headings", height=10)
         for c, h, w in self.COLS:
             self.tree.heading(c, text=h)
-            self.tree.column(c, width=scaled(w), anchor="e" if c == "amount" else "w")
+            self.tree.column(c, width=w, anchor="e" if c == "amount" else "w")   # apply_tk_colors scales it
         style_tree(self.tree)
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.edit())
         bar = FlowFrame(f, gap=8)
-        bar.pack(fill="x", pady=(8, 0))
+        bar.pack(side="bottom", fill="x", pady=(8, 0), before=self.tree)   # a short screen: the table gives way
         g = bar.group()
         for text, cmd in (("Add\u2026", self.add), ("Edit\u2026", self.edit), ("Stop / Restart", self.toggle),
                           ("Skip Next", self.skip), ("Delete", self.delete)):
@@ -656,7 +655,7 @@ class RecurringDialog(ModalDialog):
         ttk.Label(f, text="Each one is recorded for you, added as a draft for you to check, or only listed on Home "
                   "until it's paid, as you choose when you add or edit it. To make an expense repeat you can also "
                   "choose Repeats on the expense, or Make This Repeat on a vendor.", style="Muted.TLabel",
-                  wraplength=scaled(620)).pack(anchor="w", pady=(8, 0))
+                  wraplength=scaled(620)).pack(side="bottom", anchor="w", pady=(8, 0), before=bar)
         self.fill()
         if self.select and self.tree.exists(self.select):
             self.tree.selection_set(self.select)
@@ -1228,7 +1227,8 @@ class ExpensesTab(PinLockable, ttk.Frame):
         # never past the workbook's year: opening last year's workbook must not fill it with this year's bills
         until = min(date.today(), date(self.book.company.year, 12, 31))
         before = [(r.recurring_id, r.next_date) for r in self.book.recurring]
-        added = expenses.due_drafts(self.book.recurring, self.book.expenses, until, money.closed_through(self.book))
+        added = expenses.due_drafts(self.book.recurring, self.book.expenses, until, money.closed_through(self.book),
+                                    self.book.company.year)
         moved = before != [(r.recurring_id, r.next_date) for r in self.book.recurring]
         if added:
             self.book.expenses.extend(added)

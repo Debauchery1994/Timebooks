@@ -15,7 +15,8 @@ from .. import (
 )
 from ..models import Sale
 from .common import (
-    F, MONTH_NAMES, FlowFrame, ModalDialog, fmt_money, log, open_file, parse_date, parse_money, scaled, style_tree,
+    F, MONTH_NAMES, FlowFrame, ModalDialog, ScrollFrame, fmt_money, grab_open, list_open, log, open_file, parse_date,
+    parse_money, scaled, style_tree,
 )
 from .dialogs import PeriodDialog
 from .pin import PinLockable
@@ -50,8 +51,20 @@ class SaleDialog(ModalDialog):
         if fill_from is not None:
             self.fill_from(fill_from)
         if from_receipt:
+            # hidden or minimized it must not hold the grab: TimeBooks would take no clicks and look frozen (12/18)
+            self.bind("<Unmap>", self._hidden)
+            self.bind("<Map>", self._shown)
             self.bring_to_front()
             self.after(800, self._still_shown)
+
+    def _hidden(self, event) -> None:
+        if event.widget is self:
+            self.grab_release()
+
+    def _shown(self, event) -> None:
+        """Back on screen: modal again, unless another window of ours was opened meanwhile (that one keeps it)."""
+        if event.widget is self and not grab_open(self):
+            self.grab_set()
 
     def bring_to_front(self) -> None:
         """Show it over everything: deiconify, lift, focus, and topmost just long enough to come up over the browser
@@ -79,7 +92,8 @@ class SaleDialog(ModalDialog):
         """More receipts came in while this one is open: say how many, and bring it to the front."""
         self.waiting = n
         self.v_waiting.set(f"{n} more receipt{'s' if n != 1 else ''} waiting" if n > 0 else "")
-        if n > 0:
+        self.form.fit_screen()
+        if n > 0 and not list_open(self):   # raising the window over its own open list would hide the list
             self.bring_to_front()
 
     def buttons(self, frame) -> None:
@@ -92,6 +106,10 @@ class SaleDialog(ModalDialog):
         s = self.sale
         self.w: dict = {}
         r = 0
+        # scrolls when it's taller than the screen (large text on a laptop), so Save and Skip are always reachable
+        self.form = ScrollFrame(f, fit_width=True)
+        self.form.pack(fill="both", expand=True)
+        f = self.form.inner
         self.v_filled = tk.StringVar()
         self.v_card = tk.StringVar()
         self.card_fee = self.book.company.card_fee_percent if self.from_receipt else 0
@@ -108,7 +126,7 @@ class SaleDialog(ModalDialog):
         if self.invoice_dir:
             ttk.Button(f, text="Fill from invoice PDF…", command=self.pick_invoice).grid(
                 row=r, column=0, sticky="w", pady=(0, 2))
-            ttk.Label(f, textvariable=self.v_filled, style="Muted.TLabel", wraplength=330).grid(
+            ttk.Label(f, textvariable=self.v_filled, style="Muted.TLabel", wraplength=scaled(330)).grid(
                 row=r, column=1, columnspan=2, sticky="w", padx=(0, 0), pady=(0, 2))
             r += 1
 
@@ -147,9 +165,10 @@ class SaleDialog(ModalDialog):
                 "Skip if it isn't a sale (a copy, a quote)." if self.from_receipt else
                 "Copy the figures from the customer's receipt. For a day's or month's total, put it in the note "
                 "(e.g. \"March total\").")
-        ttk.Label(f, text=hint, style="Muted.TLabel", wraplength=420).grid(
+        ttk.Label(f, text=hint, style="Muted.TLabel", wraplength=scaled(420)).grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self._show_total()
+        self.form.fit_screen()
         return self.w["number"] if new else self.w["amount"]
 
     def pick_invoice(self) -> None:
@@ -161,11 +180,22 @@ class SaleDialog(ModalDialog):
     def fill_from(self, path: Path) -> None:
         """Put the invoice's figures in the form (nothing is saved until Save): read from its text, or with Windows
         OCR when it has none (the TimeBooks printer's capture, 1.10). The PDF is noted in read_pdfs; the caller files
-        it in Done or Skipped once the form is closed (never before: Save can still be refused)."""
+        it in Done or Skipped once the form is closed (never before: Save can still be refused). A PDF that can't be
+        read, whatever the reason, leaves the form to be typed in: the receipt is still asked about (12/18)."""
+        try:
+            self._fill(path)
+        except tk.TclError:   # the form itself is gone
+            raise
+        except Exception:  # noqa: BLE001 - reading a PDF or Windows OCR can fail in ways of its own
+            log.exception('Reading "%s" for the receipt pop-up failed', path.name)
+            self.v_filled.set(invoice_import.filled_message("", path))
+        self.form.fit_screen()   # what it says may have taken another line
+
+    def _fill(self, path: Path) -> None:
+        self.read_pdfs.append(path)
         f, how = invoice_import.read_any(path)
         log.info('Receipt pop-up filled from "%s": %s', path.name, {"text": "its text", "ocr": "OCR"}.get(
             how, "nothing readable"))
-        self.read_pdfs.append(path)
         if f is None:
             self.v_filled.set(invoice_import.filled_message(how, path))
             return

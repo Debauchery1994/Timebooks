@@ -50,11 +50,12 @@ def workbook(name: str = "Shop.xlsx", book: TimecardBook | None = None, **compan
 
 def launch(wb: Path | None = None, scale: int = 100, size: str = "1366x728", theme: str = "Light"):
     """The real App, at a text size, in a window of `size`, with `wb` open. The first-open offers (TimeBooks
-    printer, update check) are switched off so they don't pop up in the middle of a check."""
+    printer, setup checklist, update check) are switched off so they don't pop up in the middle of a check."""
     from timecard.ui import app as appmod
     _patch_messageboxes()
     app = appmod.App(load_last=False)
     app._offer_timebooks_printer = lambda: None
+    app._offer_setup_checklist = lambda: None
     app.geometry(f"{size}+0+0")
     app.set_appearance(theme=theme, scale=scale)
     if wb is not None:

@@ -552,6 +552,14 @@ def grab_open(root: tk.Misc) -> bool:
         return True
 
 
+def list_open(root: tk.Misc) -> bool:
+    """Whether a combobox's list is dropped down anywhere in the app (it holds the grab until it's closed)."""
+    try:
+        return str(root.tk.call("grab", "current", root)).rpartition(".")[2] == "popdown"
+    except tk.TclError:
+        return False
+
+
 def app_busy(root: tk.Misc) -> bool:
     """True while the app is waiting on the user: one of our dialogs holds the grab (or a list is dropped down), or a
     Windows dialog (messagebox, Open / Save As) has disabled the main window. Tk timers keep running under Windows
@@ -718,6 +726,13 @@ class ScrollFrame(ttk.Frame):
         self.inner.bind("<Configure>", lambda e: self._fit())
         self.canvas.bind("<Configure>", lambda e: self._fit())
 
+    def fit_screen(self) -> None:
+        """For a form in a dialog: as tall as the form, or as much of it as leaves room on the screen for the dialog's
+        buttons, title bar and the taskbar (then it scrolls). Call it again when the form has grown."""
+        self.inner.update_idletasks()
+        room = max(self.winfo_screenheight() - 80 - scaled(65), 200)
+        self.canvas.configure(height=min(self.inner.winfo_reqheight(), room))
+
     def _fit(self) -> None:
         """Inner frame fills the canvas width, but may be wider (then a horizontal scrollbar appears)."""
         try:
@@ -849,6 +864,13 @@ class ModalDialog(tk.Toplevel):
     def __init__(self, master, title: str, transient: bool = True):
         super().__init__(master)
         self.withdraw()
+        try:
+            self._build(master, title, transient)
+        except BaseException:   # never leave a half-made window behind, hidden or holding the grab (12/18)
+            self.destroy()
+            raise
+
+    def _build(self, master, title: str, transient: bool) -> None:
         self.title(title)
         if transient:   # not for a pop-up that must show over other programs with TimeBooks minimized (1.10)
             self.transient(master.winfo_toplevel())
@@ -860,7 +882,7 @@ class ModalDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
         self.initial_focus = self.body(body)
         btns = ttk.Frame(outer, padding=(0, 12, 0, 0))
-        btns.pack(fill="x")
+        btns.pack(side="bottom", fill="x", before=body)   # room for the buttons first: the body is what gives way
         self.buttons(btns)
         self.bind("<Return>", lambda e: self.ok())
         self.bind("<Escape>", lambda e: self.cancel())
@@ -868,6 +890,13 @@ class ModalDialog(tk.Toplevel):
         apply_tk_colors(self)
         self.update_idletasks()
         top = master.winfo_toplevel()
+        # never bigger than the screen (1.10): at large text a table gives way and scrolls, the buttons stay reachable
+        widest, tallest = self.winfo_screenwidth() - 20, self.winfo_screenheight() - 80
+        if self.winfo_reqwidth() > widest:
+            self.geometry(f"{widest}x{min(self.winfo_reqheight(), tallest)}")
+            self.update_idletasks()          # rows of buttons may have wrapped: ask for the height again
+        if self.winfo_reqwidth() > widest or self.winfo_reqheight() > tallest:
+            self.geometry(f"{min(self.winfo_reqwidth(), widest)}x{min(self.winfo_reqheight(), tallest)}")
         x = top.winfo_rootx() + max(0, (top.winfo_width() - self.winfo_reqwidth()) // 2)
         y = top.winfo_rooty() + max(0, (top.winfo_height() - self.winfo_reqheight()) // 3)
         # keep the whole dialog (and its OK / Cancel) on screen, e.g. on a small laptop
