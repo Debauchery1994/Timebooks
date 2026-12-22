@@ -40,6 +40,7 @@ def put(entry, text):
 
 app = h.launch(h.workbook(use_sales=True, use_expenses=True, use_vendors=True, use_payroll=True, company_name="Shop"))
 book, today = app.book, date.today()
+sys.excepthook = sys.__excepthook__   # the app's own only logs: a failed check must say why
 
 # 1. a sale added while the pop-up waits, minimized: each keeps its own ID, and the Sales tab still draws
 def fill(d, number):
