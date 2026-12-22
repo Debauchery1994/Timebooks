@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -214,6 +214,25 @@ class ListActionTests(unittest.TestCase):
         self.assertIsNone(expenses.check_recurring(r))
         r.vendor = " "
         self.assertIn("who", expenses.check_recurring(r))
+
+    def test_one_payment_never_counts_for_two_weekly_bills(self) -> None:
+        for every, first, second in (("Weekly", date(2026, 12, 1), date(2026, 12, 8)),
+                                     ("Every 2 weeks", date(2026, 12, 1), date(2026, 12, 15))):
+            r = Recurring("R001", "Cleaner", amount=Decimal("50"), every=every, next_date=first,
+                          when_due=expenses.REMIND)
+            paid = [Expense("X0001", first + timedelta(days=2), vendor="Cleaner", amount=Decimal("50"))]
+            expenses.due_drafts([r], paid, second + timedelta(days=1))
+            self.assertEqual(r.next_date, second, every)   # the second one is still to pay
+
+    def test_last_years_bills_are_never_added_to_the_new_years_workbook(self) -> None:
+        for when in (expenses.RECORD, expenses.CHECK):
+            r = Recurring("R001", "Landlord", amount=Decimal("1200"), next_date=date(2026, 12, 1), day=1,
+                          when_due=when)
+            self.assertEqual(expenses.due_drafts([r], [], date(2026, 12, 20), year=2027), [])
+            self.assertEqual(r.next_date, date(2027, 1, 1))
+            added = expenses.due_drafts([r], [], date(2027, 1, 5), year=2027)
+            self.assertEqual([e.expense_date for e in added], [date(2027, 1, 1)])
+
 
 if __name__ == "__main__":
     unittest.main()

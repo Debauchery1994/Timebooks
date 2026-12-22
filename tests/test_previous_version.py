@@ -42,6 +42,16 @@ class KeepAndGoBackTests(unittest.TestCase):
         self.assertEqual(dest, portable / "Previous version")
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["TimeBooks.exe", "_internal", "version.txt"])
 
+    def test_half_a_copy_is_never_offered(self) -> None:
+        pv.keep_previous(self.app, False, "1.8.1", free=ROOM)
+        for broken in ("copytree", "copy2"):   # the drive fills up on _internal, or on the exe
+            with mock.patch.object(pv.shutil, broken, side_effect=OSError(28, "No space left on device")):
+                with self.assertRaises(OSError):
+                    pv.keep_previous(self.app, False, "1.9.0", free=ROOM)
+            self.assertIsNone(pv.available(self.app, False))
+            self.assertFalse(pv.previous_dir(self.app, False).exists())
+        self.assertEqual((self.app / pv.APP_EXE).read_text(), "app 1.9.0")
+
     def test_only_one_previous_version(self) -> None:
         pv.keep_previous(self.app, False, "1.9.0", free=ROOM)
         make_program(self.app, "1.10.0")

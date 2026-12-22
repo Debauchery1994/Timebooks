@@ -65,14 +65,18 @@ def keep_previous(app_folder: str | Path, portable: bool, version: str = "",
         return None
     if dest.exists():
         shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    for name in PROGRAM_ITEMS:
-        src = folder / name
-        if src.is_dir():
-            shutil.copytree(src, dest / name)
-        elif src.is_file():
-            shutil.copy2(src, dest / name)
-    (dest / VERSION_FILE).write_text(version or "", encoding="utf-8")
+    try:
+        dest.mkdir(parents=True)
+        (dest / VERSION_FILE).write_text(version or "", encoding="utf-8")
+        for name in reversed(PROGRAM_ITEMS):   # the exe last: `available` goes by it, so half a copy never counts
+            src = folder / name
+            if src.is_dir():
+                shutil.copytree(src, dest / name)
+            elif src.is_file():
+                shutil.copy2(src, dest / name)
+    except OSError:   # e.g. the drive filled up or was pulled out: half a program is nothing to go back to
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
     return dest
 
 

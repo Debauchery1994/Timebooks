@@ -202,6 +202,8 @@ def last_category_for(expenses: list[Expense], vendor: str) -> str:
 #   that vendor is recorded within PAID_WITHIN_DAYS of the due date, then moves to the next date.
 # - Nothing is ever added in a closed month: one due then is added on the first open day after the books' close,
 #   with a note in its memo saying when it was due. If the whole year is closed, it isn't added.
+# - One workbook is one year: a bill due before the workbook's year is last year's workbook's to add, so here it only
+#   moves on (a new year's workbook made in December carries December's bills over). A reminder still shows.
 # - Changing or deleting a repeating expense changes the future only; expenses already added are never touched, and
 #   a deleted one's ID is never given to a new one (past expenses still carry it).
 
@@ -245,9 +247,11 @@ def recurring_for_vendor(vendor: str, existing: list[Expense], recurring_id: str
 
 
 def paid_near(r: Recurring, due: date, existing: list[Expense]) -> bool:
-    """An expense for the vendor within PAID_WITHIN_DAYS of `due`: a "Remind me only" bill was paid."""
+    """An expense for the vendor within PAID_WITHIN_DAYS of `due`: a "Remind me only" bill was paid. A weekly or
+    two-weekly one looks less than half a period either way, so one payment never counts for two bills."""
     name = r.vendor.strip().lower()
-    return any(e.vendor.strip().lower() == name and abs((e.expense_date - due).days) <= PAID_WITHIN_DAYS
+    within = min(PAID_WITHIN_DAYS, (_DAYS_PER.get(r.every, 31) - 1) // 2)
+    return any(e.vendor.strip().lower() == name and abs((e.expense_date - due).days) <= within
                for e in existing)
 
 
@@ -261,9 +265,9 @@ def _posting_date(due: date, closed_through: date | None) -> date | None:
 
 
 def due_drafts(items: list[Recurring], existing: list[Expense], today: date,
-               closed_through: date | None = None) -> list[Expense]:
+               closed_through: date | None = None, year: int | None = None) -> list[Expense]:
     """The expenses to add for every repeating expense due on or before `today`, moving each one's next date on (see
-    the rules above). The caller adds them to the workbook; `existing` is only read."""
+    the rules above). The caller adds them to the workbook; `existing` is only read. `year`: the workbook's year."""
     out: list[Expense] = []
     taken = {(e.recurring_id, e.expense_date) for e in existing if e.recurring_id}
     for r in items:
@@ -275,7 +279,7 @@ def due_drafts(items: list[Recurring], existing: list[Expense], today: date,
             if r.when_due == REMIND:
                 if not paid_near(r, due, list(existing) + out):
                     break   # still to pay: it stays due on Home
-            else:
+            elif year is None or due.year >= year:
                 post = _posting_date(due, closed_through)
                 if post is not None and (r.recurring_id, due) not in taken and (r.recurring_id, post) not in taken:
                     memo = r.memo if post == due else (
