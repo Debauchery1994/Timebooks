@@ -117,13 +117,21 @@ class SaleDialog(ModalDialog):
             return super().buttons(frame)
         ttk.Button(frame, text="Skip", command=self.cancel).pack(side="right")
         ttk.Button(frame, text="Save", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
-        ttk.Button(frame, text="Don't Ask Again", command=self.opt_out).pack(side="left")
+        if not self.private:   # turning it off is a Sales setting: behind the PIN when Sales is locked (4.2)
+            ttk.Button(frame, text="Don't Ask Again", command=self.opt_out).pack(side="left")
 
     def opt_out(self) -> None:
-        """Turn the receipt pop-up off on this PC (the caller does it once this closes); this receipt is skipped."""
+        """Turn the receipt pop-up off on this PC (the caller does it once this closes); this receipt is skipped, and
+        so are the ones waiting (the question says how many). Not offered when Sales is locked by the PIN."""
+        if self.private:
+            return
+        n = self.waiting
+        others = (f" The {n} receipt{'s' if n != 1 else ''} waiting {'is' if n == 1 else 'are'}n't asked about "
+                  "either." if n > 0 else "")
         if messagebox.askyesno(
                 "Don't Ask Again", "Stop asking \"Save this sale?\" when a receipt is printed on this PC?\n\n"
-                "This receipt isn't saved. Turn it back on in Settings > Receipt Pop-up.", parent=self):
+                f"This receipt isn't saved.{others} Turn it back on in Settings > Printers > Receipt Pop-up.",
+                parent=self):
             self.turn_off = True
             self.cancel()
 
@@ -580,7 +588,7 @@ class SalesTab(PinLockable, ttk.Frame):
             self.app.settings.save()
             log.info("Receipt pop-up turned off from the pop-up (Don't Ask Again)")
             self.app.after_idle(self.app.start_receipt_watch)   # not from inside the receipt poll that asked
-            self.app.status("Receipt pop-up off. Turn it back on in Settings > Receipt Pop-up.")
+            self.app.status("Receipt pop-up off. Turn it back on in Settings > Printers > Receipt Pop-up.")
         return "saved" if r is not None else "skipped"
 
     def _file_pdfs(self, dlg: SaleDialog, saved: bool, keep: Path | None = None) -> None:

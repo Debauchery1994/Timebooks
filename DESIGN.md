@@ -496,7 +496,9 @@ stored (collect W-9s).
 ## 1.7: Receipt pop-up and invoice PDFs
 - **Receipt pop-up** (`receipt_watch.py`; Sales > Receipt Pop-up…, settings for this PC: on/off, the receipt
   printer, the invoice PDF folder, default Downloads): a job added to the receipt printer opens the Sale form as
-  "Save this sale?" (Save / Skip). Only that printer counts, so checks never bring it up. Jobs come from Windows' job
+  "Save this sale?" (Save / Skip, and Don't Ask Again: after a yes/no that names any receipts waiting, it turns
+  the pop-up off on this PC and skips this receipt and the waiting ones; not shown when Sales is locked by the PIN,
+  since turning it off is a Sales setting). Only that printer counts, so checks never bring it up. Jobs come from Windows' job
   notices (each job once; reading the queue every second when notices aren't available). It waits while the app is
   waiting on the user (`ui.common.app_busy`). With Sales locked it can still add the sale but shows nothing about the
   others and asks no "already recorded" question. With another year's workbook open it says which one to open.

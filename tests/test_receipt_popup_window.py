@@ -141,9 +141,12 @@ app.set_appearance(scale=100)
 
 # 5b. "Don't Ask Again" on the pop-up: No keeps it asking; Yes skips this receipt and turns the pop-up off on this PC
 def opt_out(d):
+    d.set_waiting(2)
     h.reply("askyesno", False)
     d.opt_out()
     check("No keeps the pop-up open", d.winfo_exists() and not d.turn_off)
+    check("the question names the receipts waiting", "2 receipts waiting aren't asked about" in h.asked[-1][2])
+    d.set_waiting(0)
     h.reply("askyesno", True)
     d.opt_out()
 while_open(opt_out)
@@ -154,6 +157,19 @@ check("Don't Ask Again turns the pop-up off", app.settings.data["receipt_popup"]
       and app._receipt_watch is None and len(app.book.sales) == before)
 check("and nothing is left waiting to ask", app.sales_tab.popup is None and app._receipt_pending == 0)
 app.settings.data["receipt_popup"] = True
+app.start_receipt_watch()
+
+# 5c. with Sales locked by the PIN there's no Don't Ask Again: turning the pop-up off is a Sales setting
+def locked(d):
+    labels = [b.cget("text") for b in d.winfo_children()[0].winfo_children()[1].winfo_children()]
+    check("locked: no Don't Ask Again", d.private and "Don't Ask Again" not in labels and "Skip" in labels)
+    d.opt_out()
+    check("locked: opt_out does nothing", not d.turn_off and app.settings.data["receipt_popup"] is True)
+app.sales_tab.locked, unlocked = True, app.sales_tab.locked
+while_open(locked)
+receipt()
+h.pump(app, 1)
+app.sales_tab.locked = unlocked
 
 # 6. a pop-up that can't be made at all leaves no window behind, and isn't tried again at full speed
 def no_body(self, f):
