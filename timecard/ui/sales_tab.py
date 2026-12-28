@@ -45,6 +45,7 @@ class SaleDialog(ModalDialog):
         self.read_pdfs: list[Path] = []   # invoice PDFs read into the form: the caller deletes them once it's closed
         self.v_waiting = tk.StringVar()   # "2 more receipts waiting" (1.10)
         self.waiting = 0
+        self.turn_off = False             # "Don't Ask Again" on the pop-up
         # the pop-up isn't tied to the main window (a transient window is hidden with a minimized or hidden parent:
         # on 12/7 it was made but never shown), so it shows over Edge with TimeBooks minimized or behind
         super().__init__(master, "Save this sale?" if from_receipt else "Sale", transient=not from_receipt)
@@ -70,9 +71,13 @@ class SaleDialog(ModalDialog):
         """Show it over everything: deiconify, lift, focus, and topmost just long enough to come up over the browser
         (then off, so it can be moved behind other windows like any other). focus=False leaves the cursor alone."""
         try:
-            self.deiconify()
+            kept = None if focus or not self._typing() else self.focus_get()
+            if self.state() != "normal":   # on Windows deiconify moves the cursor to the window, even when it's shown
+                self.deiconify()
             self.lift()
             self.attributes("-topmost", True)
+            if kept is not None and kept.winfo_exists():
+                kept.focus_set()
             if focus:
                 self.focus_force()
                 (self.initial_focus or self).focus_set()
@@ -112,6 +117,15 @@ class SaleDialog(ModalDialog):
             return super().buttons(frame)
         ttk.Button(frame, text="Skip", command=self.cancel).pack(side="right")
         ttk.Button(frame, text="Save", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
+        ttk.Button(frame, text="Don't Ask Again", command=self.opt_out).pack(side="left")
+
+    def opt_out(self) -> None:
+        """Turn the receipt pop-up off on this PC (the caller does it once this closes); this receipt is skipped."""
+        if messagebox.askyesno(
+                "Don't Ask Again", "Stop asking \"Save this sale?\" when a receipt is printed on this PC?\n\n"
+                "This receipt isn't saved. Turn it back on in Settings > Receipt Pop-up.", parent=self):
+            self.turn_off = True
+            self.cancel()
 
     def body(self, f):
         s = self.sale
@@ -561,6 +575,12 @@ class SalesTab(PinLockable, ttk.Frame):
         else:
             log.info("Receipt %s skipped", name)
         self._file_pdfs(dlg, saved=r is not None, keep=pdf)
+        if dlg.turn_off:
+            self.app.settings.data["receipt_popup"] = False
+            self.app.settings.save()
+            log.info("Receipt pop-up turned off from the pop-up (Don't Ask Again)")
+            self.app.after_idle(self.app.start_receipt_watch)   # not from inside the receipt poll that asked
+            self.app.status("Receipt pop-up off. Turn it back on in Settings > Receipt Pop-up.")
         return "saved" if r is not None else "skipped"
 
     def _file_pdfs(self, dlg: SaleDialog, saved: bool, keep: Path | None = None) -> None:

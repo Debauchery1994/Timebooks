@@ -89,6 +89,7 @@ def own_list(d):
     raised = []
     d.bring_to_front = lambda focus=True: raised.append(focus)
     app.tk.call("ttk::combobox::Post", d.w["paid"])
+    app.update()        # the list takes the grab when it's drawn (<Map>), as it has by the time a receipt comes in
     d.set_waiting(1)
     check("own list open: counted, not raised", d.v_waiting.get().startswith("1 more") and not raised)
     app.tk.call("ttk::combobox::Unpost", d.w["paid"])
@@ -137,6 +138,22 @@ wide = h.answer(expenses_tab.RecurringDialog, lambda d: check("Repeating Expense
 expenses_tab.RecurringDialog(app.expenses_tab, app.book).show()
 check("Repeating Expenses opened", len(wide) == 1)
 app.set_appearance(scale=100)
+
+# 5b. "Don't Ask Again" on the pop-up: No keeps it asking; Yes skips this receipt and turns the pop-up off on this PC
+def opt_out(d):
+    h.reply("askyesno", False)
+    d.opt_out()
+    check("No keeps the pop-up open", d.winfo_exists() and not d.turn_off)
+    h.reply("askyesno", True)
+    d.opt_out()
+while_open(opt_out)
+before = len(app.book.sales)
+receipt()
+h.pump(app, 1)
+check("Don't Ask Again turns the pop-up off", app.settings.data["receipt_popup"] is False
+      and app._receipt_watch is None and len(app.book.sales) == before)
+check("and nothing is left waiting to ask", app.sales_tab.popup is None and app._receipt_pending == 0)
+app.settings.data["receipt_popup"] = True
 
 # 6. a pop-up that can't be made at all leaves no window behind, and isn't tried again at full speed
 def no_body(self, f):
