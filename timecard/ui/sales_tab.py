@@ -54,7 +54,7 @@ class SaleDialog(ModalDialog):
         if from_receipt:
             # hidden or minimized it must not hold the grab: TimeBooks would take no clicks and look frozen (12/18)
             self.bind("<Unmap>", self._hidden)
-            self.bind("<Map>", self._shown)
+            self.bind("<Map>", self._shown, add="+")
             self.bring_to_front()
             self.after(800, self._still_shown)
 

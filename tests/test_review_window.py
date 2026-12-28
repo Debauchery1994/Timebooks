@@ -146,6 +146,15 @@ check("a reminder that's recorded moves on", len(book.expenses) == kept + 1 and 
 del book.expenses[kept:]
 book.recurring[:] = []
 
+# 6b2. a repeating expense that comes due while saving another is said too, not hidden behind "Added ..."
+book.recurring[:] = [Recurring("R011", "Landlord", "Rent", Decimal("900"), next_date=today, when_due=expenses.RECORD)]
+h.answer(et.ExpenseDialog, pay_it, 100)
+kept, said[:] = len(book.expenses), []
+app.expenses_tab._save_dialog(Expense(expenses.next_expense_id(book.expenses), today), new=True)
+check("the status says what came due as well", said and said[-1].startswith("Added") and "came due" in said[-1])
+del book.expenses[kept:]
+book.recurring[:] = []
+
 # 6c. the Vendors form lists the workbook's accounts before any vendor is picked, and keeps what was picked
 vt = app.vendors_tab
 vt.refresh()

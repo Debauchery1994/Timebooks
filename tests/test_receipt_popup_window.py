@@ -146,6 +146,9 @@ class Tall(ModalDialog):
     def body(self, f):
         for i in range(80):
             ttk.Label(f, text=f"line {i} " + "word " * 60).pack(anchor="w")
+        self.spin = ttk.Spinbox(f, from_=1, to=50, width=5)
+        self.spin.set(10)
+        self.spin.pack(anchor="w")
         self.last = ttk.Button(f, text="Bottom")
         self.last.pack(anchor="w")
 def tall(d):
@@ -156,6 +159,10 @@ def tall(d):
     on_top = all(d.winfo_containing(b.winfo_rootx() + b.winfo_width() // 2, b.winfo_rooty() + b.winfo_height() // 2)
                  is b for b in btns)
     check("the scrolled form never covers OK / Cancel", len(btns) == 2 and on_top)
+    d.spin.event_generate("<MouseWheel>", delta=-120); d.update()
+    check("the wheel over a number box scrolls, never changes it", d.spin.get() == "10" and c.canvasy(0) > 0)
+    c.yview_moveto(0.0); d.last.focus_set(); d.update()
+    check("Tab to a field below the fold brings it into view", c.canvasy(0) > 0)
     c.yview_moveto(1.0); c.xview_moveto(0.0); d.update()
     seen = d.last.winfo_rooty() + d.last.winfo_height() <= c.winfo_rooty() + c.winfo_height() + 2
     check("a form too big for the screen scrolls to its last line", h.fits(d) and seen)

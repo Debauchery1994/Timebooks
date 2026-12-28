@@ -1052,13 +1052,14 @@ class ExpensesTab(PinLockable, ttk.Frame):
             self.book.expenses[self.book.expenses.index(original)] = result
         vendors.remember_payment(self.book, result)   # the next one for them starts paid the same way (1.10)
         self.app.mark_dirty()
-        self.add_due_recurring()   # a "remind me" bill just recorded moves on now, so Home stops calling it late
+        came_due = self.add_due_recurring()   # a "remind me" bill just recorded moves on now (Home stops calling it late)
         self.refresh()
         if self.tree.exists(result.expense_id):
             self.tree.selection_set(result.expense_id)
             self.tree.see(result.expense_id)
         done = "Added" if new else "Saved"
-        self.app.status(f"{done} {result.vendor} {fmt_money(result.amount)}.{self.app.save_hint()}")
+        also = f" {self.last_due_message}" if came_due else ""   # never hidden behind "Added ..." (1.10)
+        self.app.status(f"{done} {result.vendor} {fmt_money(result.amount)}.{also}{self.app.save_hint()}")
 
     def add(self) -> None:
         if self.book is None or self.locked:
@@ -1251,7 +1252,8 @@ class ExpensesTab(PinLockable, ttk.Frame):
             self.app.mark_dirty()
             self.refresh()
         if added:
-            self.app.status(expenses.added_message(added, private=self.locked))
+            self.last_due_message = expenses.added_message(added, private=self.locked)
+            self.app.status(self.last_due_message)
         return len(added)
 
     def import_bank(self) -> None:

@@ -933,6 +933,7 @@ class ModalDialog(tk.Toplevel):
         self.bind("<Map>", lambda e: e.widget is self and self._relayout_flows(), add="+")
         body.bind("<Configure>", lambda e: self._fit_body(), add="+")   # a form that grows (more rows) refits
         self.bind("<MouseWheel>", self._on_wheel, add="+")
+        self.bind("<FocusIn>", self._follow_focus, add="+")   # Tab to a field below the fold: it scrolls into view
         self._wheel_on_lists(body)
         top = master.winfo_toplevel()
         x = top.winfo_rootx() + max(0, (top.winfo_width() - self.winfo_reqwidth()) // 2)
@@ -978,6 +979,22 @@ class ModalDialog(tk.Toplevel):
             except tk.TclError:
                 pass
 
+    def _follow_focus(self, event) -> None:
+        """In a dialog that scrolls, bring the field the cursor moved to (Tab) into view."""
+        w, c = event.widget, self.scroll_canvas
+        try:
+            if not isinstance(w, tk.Misc) or not self._scrolls() or not str(w).startswith(str(self._body_frame)):
+                return
+            bh = max(self._body_frame.winfo_height(), 1)
+            y = w.winfo_rooty() - self._body_frame.winfo_rooty()
+            top, view = c.canvasy(0), c.winfo_height()
+            if y < top:
+                c.yview_moveto(max(0, y - 20) / bh)
+            elif y + w.winfo_height() > top + view:
+                c.yview_moveto(max(0, y + w.winfo_height() - view + 20) / bh)
+        except tk.TclError:
+            pass
+
     def _scrolls(self) -> bool:
         try:
             return self._vsb.winfo_ismapped()
@@ -997,7 +1014,7 @@ class ModalDialog(tk.Toplevel):
         """In a dialog that scrolls, the wheel over a drop-down list scrolls the dialog and never changes the choice
         (someone scrolling down to OK would save a value they didn't pick)."""
         for c in w.winfo_children():
-            if isinstance(c, ttk.Combobox):
+            if isinstance(c, (ttk.Combobox, ttk.Spinbox)):   # a Spinbox's number changes with the wheel too
                 c.bind("<MouseWheel>", lambda e: self._on_wheel(e) if self._scrolls() else None)
             self._wheel_on_lists(c)
 
