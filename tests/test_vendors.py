@@ -217,6 +217,28 @@ class RemembersPaymentTests(unittest.TestCase):
         self.assertEqual(vmod.payment_defaults(b, "Ace Glass")[2], "")
         self.assertEqual(vmod.payment_defaults(b, "Nobody"), ("", "", ""))
 
+    def test_remember_payment_skips_vendor_checks_and_renames(self):
+        from timecard import vendors as vmod
+        from timecard.models import Company, Vendor, VendorPayment
+        from timecard.storage import TimecardBook
+        b = TimecardBook.new(Company(year=2026))
+        b.vendors["V0001"] = Vendor("V0001", "Acme", last_method="Card", last_account_id="A01")
+        b.vendors["V0002"] = Vendor("V0002", "Other Co")
+        b.vendor_payments.append(VendorPayment(check_number=1005, check_date=date(2026, 3, 1), vendor_id="V0001",
+                                               payee="Acme", amount=Decimal("40")))
+        paid = Expense("X0001", date(2026, 3, 1), "Acme", amount=Decimal("40"), payment_method="Check",
+                       check_number=1005, account_id="A02", vendor_id="V0001")
+        self.assertIsNone(vmod.remember_payment(b, paid))        # a vendor check isn't how Acme is usually paid
+        self.assertEqual((b.vendors["V0001"].last_method, b.vendors["V0001"].last_account_id), ("Card", "A01"))
+        own = Expense("X0002", date(2026, 3, 2), "Acme", amount=Decimal("9"), payment_method="Check",
+                      check_number=88, vendor_id="V0001")
+        self.assertIs(vmod.remember_payment(b, own), b.vendors["V0001"])   # a check the owner wrote by hand counts
+        moved = Expense("X0003", date(2026, 3, 3), "Other Co", amount=Decimal("5"), payment_method="Cash",
+                        vendor_id="V0001")                       # renamed in the form: still carries Acme's ID
+        self.assertIs(vmod.remember_payment(b, moved), b.vendors["V0002"])
+        self.assertEqual(b.vendors["V0001"].last_method, "Check")
+        self.assertEqual(b.vendors["V0002"].last_method, "Cash")
+
     def test_round_trip(self):
         import tempfile
         from pathlib import Path as P

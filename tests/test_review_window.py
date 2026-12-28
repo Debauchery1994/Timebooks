@@ -134,6 +134,25 @@ def vendors(d):
 h.answer(et.ExpenseDialog, vendors, 100)
 et.ExpenseDialog(app, book, start).show()
 
+# 6b. recording a "remind me" bill moves it on at once: Home doesn't go on calling it due
+book.recurring[:] = [Recurring("R010", "Power Co", "Utilities", Decimal("140"), next_date=today,
+                               when_due=expenses.REMIND)]
+def pay_it(d):
+    d.w["vendor"].set("Power Co"); d.w["category"].set("Utilities"); put(d.w["amount"], "140"); d.ok()
+h.answer(et.ExpenseDialog, pay_it, 100)
+kept = len(book.expenses)
+app.expenses_tab._save_dialog(Expense(expenses.next_expense_id(book.expenses), today), new=True)
+check("a reminder that's recorded moves on", len(book.expenses) == kept + 1 and book.recurring[0].next_date > today)
+del book.expenses[kept:]
+book.recurring[:] = []
+
+# 6c. the Vendors form lists the workbook's accounts before any vendor is picked, and keeps what was picked
+vt = app.vendors_tab
+vt.refresh()
+check("Usually paid from lists the accounts", "Checking" in vt.cb_paid_from["values"])
+vt.cb_paid_from.set("Checking"); vt.refresh()
+check("and keeps the one picked", vt.cb_paid_from.get() == "Checking")
+
 # 7. Home's "Pay by check" for a vendor who's no longer active opens that vendor, never another one
 book.expenses.append(Expense("X0100", today, vendor="Ace Glass", vendor_id="V1", amount=Decimal("40"),
                              payment_method="Check"))

@@ -117,8 +117,22 @@ class SaleDialog(ModalDialog):
             return super().buttons(frame)
         ttk.Button(frame, text="Skip", command=self.cancel).pack(side="right")
         ttk.Button(frame, text="Save", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
+        self.b_opt_out = None
         if not self.private:   # turning it off is a Sales setting: behind the PIN when Sales is locked (4.2)
-            ttk.Button(frame, text="Don't Ask Again", command=self.opt_out).pack(side="left")
+            self.b_opt_out = ttk.Button(frame, text="Don't Ask Again", command=self.opt_out)
+            self.b_opt_out.pack(side="left")
+
+    def go_private(self) -> None:
+        """Sales was locked while this was open (minimized, the 20 minutes ran out): from now on it shows nothing about
+        other sales and offers no Don't Ask Again, as if it had opened locked. The duplicate check reads `private`."""
+        self.private = True
+        try:
+            self.w["customer"].configure(values=[])
+            if self.b_opt_out is not None:
+                self.b_opt_out.destroy()
+                self.b_opt_out = None
+        except (KeyError, AttributeError, tk.TclError):   # not built yet, or closed meanwhile
+            pass
 
     def opt_out(self) -> None:
         """Turn the receipt pop-up off on this PC (the caller does it once this closes); this receipt is skipped, and
@@ -399,6 +413,12 @@ class SalesTab(PinLockable, ttk.Frame):
     pin_key = "sales"
     pin_what = "Sales"
     pin_purpose = "see or change sales and the sales tax report"
+
+    def on_pin_lock(self) -> None:
+        """An open "Save this sale?" pop-up follows the lock (1.10: it can outlive one, minimized without the grab)."""
+        popup = getattr(self, "popup", None)
+        if popup is not None:
+            popup.go_private()
 
     COLS = (("date", "Date", 85, "w"), ("num", "Receipt #", 80, "w"), ("customer", "Customer", 200, "w"),
             ("amount", "Sale", 95, "e"), ("taxable", "Taxed", 95, "e"), ("tax", "Sales tax", 85, "e"),

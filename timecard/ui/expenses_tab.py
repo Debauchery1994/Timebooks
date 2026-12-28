@@ -1053,6 +1053,7 @@ class ExpensesTab(PinLockable, ttk.Frame):
             self.book.expenses[self.book.expenses.index(original)] = result
         vendors.remember_payment(self.book, result)   # the next one for them starts paid the same way (1.10)
         self.app.mark_dirty()
+        self.add_due_recurring()   # a "remind me" bill just recorded moves on now, so Home stops calling it late
         self.refresh()
         if self.tree.exists(result.expense_id):
             self.tree.selection_set(result.expense_id)

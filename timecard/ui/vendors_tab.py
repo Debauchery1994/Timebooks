@@ -535,6 +535,9 @@ class VendorsTab(PinLockable, ttk.Frame):
         if self.book is None:
             return
         self.cb_cat["values"] = self.book.categories
+        # this workbook's accounts, keeping what's picked (a vendor typed in straight away gets the list too)
+        i = self.cb_paid_from.current()
+        self._fill_paid_from(self.paid_from[i][0] if 0 <= i < len(self.paid_from) else "")
         self.tree.delete(*self.tree.get_children())
         for v in sorted(self.book.vendors.values(), key=lambda v: v.name.lower()):
             if v.active or self.v_show_old.get():

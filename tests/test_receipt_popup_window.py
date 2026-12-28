@@ -171,6 +171,22 @@ receipt()
 h.pump(app, 1)
 app.sales_tab.locked = unlocked
 
+# 5d. Sales locks while the pop-up is open (minimized, the 20 minutes ran out): it goes private as if it opened locked
+from datetime import date
+app.book.sales.append(sales_tab.Sale("S9001", date.today(), customer="Jane Doe", number="77"))
+def lock_later(d):
+    app.update()
+    had = d.b_opt_out is not None and "Jane Doe" in d.w["customer"].cget("values")
+    app.sales_tab.lock(); app.update()
+    labels = [b.cget("text") for b in d.winfo_children()[0].winfo_children()[1].winfo_children()]
+    check("locked later: no customers, no Don't Ask Again", had and d.private and not d.w["customer"].cget("values")
+          and "Don't Ask Again" not in labels)
+    app.sales_tab.unlock(quiet=True)
+while_open(lock_later)
+receipt()
+h.pump(app, 1)
+app.book.sales.pop()
+
 # 6. a pop-up that can't be made at all leaves no window behind, and isn't tried again at full speed
 def no_body(self, f):
     raise RuntimeError("no form")

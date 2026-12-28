@@ -42,7 +42,11 @@ def remember_payment(book: "TimecardBook", e: Expense) -> Vendor | None:
     (that's how vendor checks are paid, not how the owner pays this vendor otherwise)."""
     if e.status == "Draft" or not e.vendor.strip():
         return None
+    if e.check_number and any(p.check_number == e.check_number for p in book.vendor_payments):
+        return None   # paid by a vendor check (editing its memo later mustn't make this vendor "usually Check")
     v = book.vendors.get(e.vendor_id) if e.vendor_id else None
+    if v is not None and _key(v.name) != _key(e.vendor):
+        v = None      # renamed to another vendor in the form, which keeps the old ID: never the old vendor
     v = v or find_vendor(book.vendors, e.vendor)
     if v is None:
         return None
