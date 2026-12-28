@@ -29,11 +29,12 @@ class SetupChecklistDialog(ModalDialog):
             ttk.Label(f, text=MARK[row.state], style=style, width=2).grid(row=r, column=0, sticky="nw", pady=3)
             ttk.Label(f, text=row.title, style="Bold.TLabel").grid(row=r, column=1, sticky="nw", pady=3,
                                                                     padx=(0, 12))
-            ttk.Label(f, text=row.detail, wraplength=scaled(360)).grid(row=r, column=2, sticky="nw", pady=3)
+            # Fix… right after the name, ahead of the long text: still on the screen at the largest text size
             step = steps.get(row.fix)
             if step is not None and row.state != setup_check.OK:
                 ttk.Button(f, text="Fix…", command=lambda s=step: self._fix(s)).grid(
-                    row=r, column=3, sticky="ne", pady=1, padx=(12, 0))
+                    row=r, column=2, sticky="nw", pady=1, padx=(0, 12))
+            ttk.Label(f, text=row.detail, wraplength=scaled(360)).grid(row=r, column=3, sticky="nw", pady=3)
         ttk.Label(f, text="Fix… opens the same window as the Settings menu. These are this computer's settings; "
                   "company settings travel with the workbook.", style="Muted.TLabel",
                   wraplength=scaled(520)).grid(row=len(rows), column=0, columnspan=4, sticky="w", pady=(10, 0))

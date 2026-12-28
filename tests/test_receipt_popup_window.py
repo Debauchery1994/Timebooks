@@ -130,6 +130,8 @@ def buttons(d):
     app.update()
     low = max(b.winfo_rooty() + b.winfo_height() for b in d.winfo_children()[0].winfo_children()[1].winfo_children())
     check("Save and Skip are on the screen at 200%", low <= app.winfo_screenheight() and h.fits(d))
+    check("one scrollbar: the form never scrolls inside the dialog",
+          d.form.canvas.winfo_height() >= d.form.inner.winfo_reqheight())
 app.set_appearance(scale=200)
 while_open(buttons)
 receipt()
@@ -137,6 +139,28 @@ h.pump(app, 1)
 wide = h.answer(expenses_tab.RecurringDialog, lambda d: check("Repeating Expenses fits at 200%", h.fits(d)), 200)
 expenses_tab.RecurringDialog(app.expenses_tab, app.book).show()
 check("Repeating Expenses opened", len(wide) == 1)
+# a plain form taller and wider than the screen (no table to give way): it scrolls, and nothing is lost off the edge
+from tkinter import ttk
+from timecard.ui.common import ModalDialog
+class Tall(ModalDialog):
+    def body(self, f):
+        for i in range(80):
+            ttk.Label(f, text=f"line {i} " + "word " * 60).pack(anchor="w")
+        self.last = ttk.Button(f, text="Bottom")
+        self.last.pack(anchor="w")
+def tall(d):
+    d.update()
+    c = d.scroll_canvas
+    c.yview_moveto(0.0); d.update()
+    btns = d.winfo_children()[0].winfo_children()[1].winfo_children()
+    on_top = all(d.winfo_containing(b.winfo_rootx() + b.winfo_width() // 2, b.winfo_rooty() + b.winfo_height() // 2)
+                 is b for b in btns)
+    check("the scrolled form never covers OK / Cancel", len(btns) == 2 and on_top)
+    c.yview_moveto(1.0); c.xview_moveto(0.0); d.update()
+    seen = d.last.winfo_rooty() + d.last.winfo_height() <= c.winfo_rooty() + c.winfo_height() + 2
+    check("a form too big for the screen scrolls to its last line", h.fits(d) and seen)
+h.answer(Tall, tall, 200)
+Tall(app, "Tall").show()
 app.set_appearance(scale=100)
 
 # 5b. "Don't Ask Again" on the pop-up: No keeps it asking; Yes skips this receipt and turns the pop-up off on this PC

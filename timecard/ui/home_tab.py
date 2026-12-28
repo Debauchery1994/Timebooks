@@ -62,7 +62,7 @@ class HomeTab(ttk.Frame):
                                  height=12)
         self.tree.heading("#0", text="")
         self.tree.column("#0", width=28, stretch=False)
-        for c, h, w, a, stretch in (("when", "", 60, "w", False), ("date", "Date", 95, "w", False),
+        for c, h, w, a, stretch in (("when", "", 60, "w", False), ("date", "Date", 125, "w", False),
                                     ("what", "What", 700, "w", True)):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor=a, stretch=stretch)

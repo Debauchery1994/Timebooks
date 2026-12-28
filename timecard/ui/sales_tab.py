@@ -167,7 +167,7 @@ class SaleDialog(ModalDialog):
         if self.card_fee:   # big, so it can be read out (or turned toward the customer) before they pay
             ttk.Label(f, textvariable=self.v_card, font=F("big")).grid(row=r, column=0, columnspan=3, sticky="w")
             ttk.Label(f, text=f"Paying by credit card? That's the total plus the {self.card_fee:g}% card fee. "
-                      "Debit cards: no fee.",
+                      "Debit cards: no fee.", wraplength=760,   # pixels, not scaled: one line at 100%, wraps at 200%
                       style="Muted.TLabel").grid(row=r + 1, column=0, columnspan=3, sticky="w", pady=(0, 8))
             r += 2
         if self.invoice_dir:

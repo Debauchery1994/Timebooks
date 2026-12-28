@@ -683,6 +683,7 @@ class FlowFrame(ttk.Frame):
             return
         if width <= 1:
             width = self.winfo_toplevel().winfo_width() or 1000
+        width = min(width, self._visible_width())
         sizes = tuple((g.winfo_reqwidth(), g.winfo_reqheight()) for g in self.groups)
         if self._last == (width, sizes):
             return
@@ -698,6 +699,21 @@ class FlowFrame(ttk.Frame):
             x += w + gap
             row_h = max(row_h, h)
         self.configure(height=y + row_h + vgap)
+
+
+    def _visible_width(self) -> int:
+        """How much of this row can be seen: inside a scrolling area (a dialog's body at large text) it's what's left
+        of the visible part to its right, not the whole width of a wide table beside it (1.10)."""
+        try:
+            w = self.master
+            while w is not None and not isinstance(w, tk.Canvas):
+                w = w.master
+            if w is None or w.winfo_width() <= 1 or not self.winfo_ismapped():
+                return 1 << 30
+            x = self.winfo_rootx() - w.winfo_rootx()   # from the visible left edge
+            return max(w.winfo_width() - x, 100)
+        except tk.TclError:
+            return 1 << 30
 
 
 def relayout_flows() -> None:
@@ -739,11 +755,10 @@ class ScrollFrame(ttk.Frame):
         self.canvas.bind("<Configure>", lambda e: self._fit())
 
     def fit_screen(self) -> None:
-        """For a form in a dialog: as tall as the form, or as much of it as leaves room on the screen for the dialog's
-        buttons, title bar and the taskbar (then it scrolls). Call it again when the form has grown."""
+        """For a form in a dialog: as tall as the form, so it never scrolls inside the dialog (ModalDialog scrolls the
+        whole body when it doesn't fit, 1.10: two scrollbars got the wheel stuck). Call it again when the form grew."""
         self.inner.update_idletasks()
-        room = max(self.winfo_screenheight() - 80 - scaled(65), 200)
-        self.canvas.configure(height=min(self.inner.winfo_reqheight(), room))
+        self.canvas.configure(height=self.inner.winfo_reqheight())
 
     def _fit(self) -> None:
         """Inner frame fills the canvas width, but may be wider (then a horizontal scrollbar appears)."""
@@ -871,7 +886,10 @@ def side_panel(master, title: str, padding: int = 12) -> ttk.LabelFrame:
 
 
 class ModalDialog(tk.Toplevel):
-    """Simple OK/Cancel modal. Subclasses implement body(frame) and apply() -> bool."""
+    """Simple OK/Cancel modal. Subclasses implement body(frame) and apply() -> bool.
+
+    The body is built inside a canvas that's exactly its size when it fits on the screen, and scrolls when it doesn't
+    (1.10: large text on a small screen), so every field and the buttons below it can always be reached."""
 
     def __init__(self, master, title: str, transient: bool = True):
         super().__init__(master)
@@ -890,25 +908,33 @@ class ModalDialog(tk.Toplevel):
         self.result = None
         outer = ttk.Frame(self, padding=16)
         outer.pack(fill="both", expand=True)
-        body = ttk.Frame(outer)
-        body.pack(fill="both", expand=True)
+        holder = ttk.Frame(outer)
+        holder.pack(fill="both", expand=True)
+        holder.rowconfigure(0, weight=1)
+        holder.columnconfigure(0, weight=1)
+        canvas = self.scroll_canvas = tk.Canvas(holder, highlightthickness=0, borderwidth=0, background=P["bg"])
+        canvas.grid(row=0, column=0, sticky="nsew")
+        self._vsb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        self._hsb = ttk.Scrollbar(holder, orient="horizontal", command=canvas.xview)
+        canvas.configure(yscrollcommand=self._vsb.set, xscrollcommand=self._hsb.set)
+        body = self._body_frame = ttk.Frame(canvas)   # inside the canvas, so it's clipped to it (never over the buttons)
+        canvas.create_window((0, 0), window=body, anchor="nw")
         self.initial_focus = self.body(body)
-        btns = ttk.Frame(outer, padding=(0, 12, 0, 0))
-        btns.pack(side="bottom", fill="x", before=body)   # room for the buttons first: the body is what gives way
+        btns = self._btns = ttk.Frame(outer, padding=(0, 12, 0, 0))
+        btns.pack(side="bottom", fill="x", before=holder)   # room for the buttons first: the body is what scrolls
         self.buttons(btns)
         self.bind("<Return>", lambda e: self.ok())
         self.bind("<Escape>", lambda e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
         apply_tk_colors(self)
         self.update_idletasks()
+        self._fit_body()
+        self.update_idletasks()   # the dialog's own size, now the canvas has its size: placed on the screen from it
+        self.bind("<Map>", lambda e: e.widget is self and self._relayout_flows(), add="+")
+        body.bind("<Configure>", lambda e: self._fit_body(), add="+")   # a form that grows (more rows) refits
+        self.bind("<MouseWheel>", self._on_wheel, add="+")
+        self._wheel_on_lists(body)
         top = master.winfo_toplevel()
-        # never bigger than the screen (1.10): at large text a table gives way and scrolls, the buttons stay reachable
-        widest, tallest = self.winfo_screenwidth() - 20, self.winfo_screenheight() - 80
-        if self.winfo_reqwidth() > widest:
-            self.geometry(f"{widest}x{min(self.winfo_reqheight(), tallest)}")
-            self.update_idletasks()          # rows of buttons may have wrapped: ask for the height again
-        if self.winfo_reqwidth() > widest or self.winfo_reqheight() > tallest:
-            self.geometry(f"{min(self.winfo_reqwidth(), widest)}x{min(self.winfo_reqheight(), tallest)}")
         x = top.winfo_rootx() + max(0, (top.winfo_width() - self.winfo_reqwidth()) // 2)
         y = top.winfo_rooty() + max(0, (top.winfo_height() - self.winfo_reqheight()) // 3)
         # keep the whole dialog (and its OK / Cancel) on screen, e.g. on a small laptop
@@ -918,6 +944,62 @@ class ModalDialog(tk.Toplevel):
         self.deiconify()
         self.grab_set()
         (self.initial_focus or self).focus_set()
+
+    def _fit_body(self) -> None:
+        """The canvas as big as the body, or as much of it as fits on the screen beside the buttons; scrollbars only
+        for what doesn't fit."""
+        try:
+            body, canvas = self._body_frame, self.scroll_canvas
+            bw, bh = body.winfo_reqwidth(), body.winfo_reqheight()
+            # 20 / 80: the screen's edges, the title bar and the taskbar; 32: the dialog's padding
+            room_w = max(self.winfo_screenwidth() - 20 - 32, 200)
+            room_h = max(self.winfo_screenheight() - 80 - 32 - self._btns.winfo_reqheight(), 150)
+            sb = self._vsb.winfo_reqwidth()
+            need_v = bh > room_h
+            need_h = bw > room_w - (sb if need_v else 0)
+            need_v = need_v or bh > room_h - (sb if need_h else 0)
+            w = min(bw, room_w - (sb if need_v else 0))
+            h = min(bh, room_h - (sb if need_h else 0))
+            if (canvas.winfo_reqwidth(), canvas.winfo_reqheight()) != (w, h):   # cget may be "10c", not pixels
+                canvas.configure(width=w, height=h)
+            canvas.configure(scrollregion=(0, 0, bw, bh))
+            self._vsb.grid(row=0, column=1, sticky="ns") if need_v else self._vsb.grid_remove()
+            self._hsb.grid(row=1, column=0, sticky="ew") if need_h else self._hsb.grid_remove()
+        except tk.TclError:   # closed meanwhile
+            pass
+
+    def _relayout_flows(self) -> None:
+        """Rows of buttons wrap to the visible width once it's known (the dialog is on the screen)."""
+        for f in list(_FLOWS):
+            try:
+                if f.winfo_exists() and f.winfo_toplevel() is self:
+                    f._last = None
+                    f.relayout()
+            except tk.TclError:
+                pass
+
+    def _scrolls(self) -> bool:
+        try:
+            return self._vsb.winfo_ismapped()
+        except tk.TclError:
+            return False
+
+    def _on_wheel(self, event):
+        """The wheel scrolls the dialog when it scrolls, except over a part that scrolls by itself."""
+        w = event.widget
+        if not self._scrolls() or not isinstance(w, tk.Misc) or isinstance(
+                w, (ttk.Treeview, tk.Listbox, tk.Text)) or (isinstance(w, tk.Canvas) and w is not self.scroll_canvas):
+            return None
+        self.scroll_canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
+        return "break"
+
+    def _wheel_on_lists(self, w) -> None:
+        """In a dialog that scrolls, the wheel over a drop-down list scrolls the dialog and never changes the choice
+        (someone scrolling down to OK would save a value they didn't pick)."""
+        for c in w.winfo_children():
+            if isinstance(c, ttk.Combobox):
+                c.bind("<MouseWheel>", lambda e: self._on_wheel(e) if self._scrolls() else None)
+            self._wheel_on_lists(c)
 
     def body(self, frame):  # pragma: no cover - overridden
         return None

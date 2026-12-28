@@ -638,9 +638,9 @@ class RecurringEditDialog(ModalDialog):
 class RecurringDialog(ModalDialog):
     """Expenses > Repeating… (rebuilt in 1.10): add, change, stop or restart, skip the next one, or delete."""
 
-    COLS = (("vendor", "Paid to", 170), ("category", "Category", 130), ("amount", "Amount", 90),
-            ("paid", "How it's paid", 150), ("every", "Repeats", 100), ("next", "Next due", 95),
-            ("when", "When it comes due", 150), ("state", "", 70))
+    COLS = (("vendor", "Paid to", 200), ("category", "Category", 130), ("amount", "Amount", 110),
+            ("paid", "How it's paid", 190), ("every", "Repeats", 125), ("next", "Next due", 125),
+            ("when", "When it comes due", 200), ("state", "", 85))
     WHEN_SHORT = {expenses.RECORD: "Recorded for me", expenses.CHECK: "Added to check",
                   expenses.REMIND: "Reminder only"}
 
@@ -660,11 +660,10 @@ class RecurringDialog(ModalDialog):
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.edit())
         bar = FlowFrame(f, gap=8)
-        bar.pack(side="bottom", fill="x", pady=(8, 0), before=self.tree)   # a short screen: the table gives way
-        g = bar.group()
+        bar.pack(side="top", fill="x", pady=(0, 8), before=self.tree)   # above the table: in view at any text size
         for text, cmd in (("Add\u2026", self.add), ("Edit\u2026", self.edit), ("Stop / Restart", self.toggle),
-                          ("Skip Next", self.skip), ("Delete", self.delete)):
-            ttk.Button(g, text=text, command=cmd).pack(side="left", padx=(0, 6))
+                          ("Skip Next", self.skip), ("Delete", self.delete)):   # one group each: they wrap at 200%
+            ttk.Button(bar.group(), text=text, command=cmd).pack(side="left")
         ttk.Label(f, text="Each one is recorded for you, added as a draft for you to check, or only listed on Home "
                   "until it's paid, as you choose when you add or edit it. To make an expense repeat you can also "
                   "choose Repeats on the expense, or Make This Repeat on a vendor.", style="Muted.TLabel",

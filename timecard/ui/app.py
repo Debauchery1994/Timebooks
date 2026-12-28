@@ -426,6 +426,9 @@ class App(tk.Tk):
         self._hdr = hdr
         self._hdr_left = left
         hdr.bind("<Configure>", self._fit_settings_button, add="+")
+        # the year and date fill in when a workbook opens, which resizes neither the bar nor the text: refit then too
+        for w in (self.lbl_year, self.lbl_today, save_box):
+            w.bind("<Configure>", self._fit_settings_button, add="+")
 
     def _tick_today(self) -> None:
         """Today's date in the header, checked every minute so it turns over at midnight."""
