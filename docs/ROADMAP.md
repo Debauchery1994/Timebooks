@@ -33,29 +33,9 @@ checks, and keeping track of what the business spends and takes in, all in one w
 | 1.8 | **The TimeBooks printer**: print a receipt to it and "Save this sale?" fills itself in, with the receipt printed on your receipt printer; **check a sales export** for sales that were missed; **Profit & loss** report by month, quarter or year; tables scroll sideways at large text; the Sales tab shows whether the receipt pop-up is on |
 | 1.8.1 | Setting up the TimeBooks printer works for any folder name and always switches the receipt pop-up on |
 | 1.9 | **Home tab** with this month's money in and out, what's waiting for review, bills and taxes coming due, and reminders; **Reports** menu with **spending** by category and vendor and **sales** by month, customer and how they paid; a **tax pack** for your tax professional (Schedule C lines, 1099 list, mileage, every report as PDF and Excel); **estimated tax** by quarter with the due dates, and a **1099 reference sheet**; **Equipment & assets** list with purchase records for depreciation and appraisals; the installer no longer starts PowerShell |
+| 1.10 | **Settings menu** in the top bar with every setup step in one place; **repeating expenses** rebuilt (recorded for you, added to check, or a reminder; weekly, every two weeks or monthly); vendors remember how you pay them; a **setup checklist**; Home to-do items that open the work and can be snoozed; "Save this sale?" always shows, with Don't Ask Again; a low disk space warning; **go back** to the previous version after an update; **Report a Problem** with names and amounts taken out; printer setup without PowerShell |
 
 ## Coming next
-
-### 1.10 — Everything set up from one place
-- A **Settings** button in the top bar, beside Save and the text size, that opens a menu of every setup step,
-  so nothing has to be hunted for on a tab:
-  - **Printers:** set up the TimeBooks receipt printer, receipt pop-up, check alignment test
-  - **Backups:** back up now, backup folder and password, restore from a backup
-  - **Year:** start the new year's workbook, year-end checklist
-  - **Security:** change the PIN or security question, lock tabs now
-  - **Phones:** clock-in QR code, phone photos for receipts
-  - **This computer:** save automatically, check for updates at startup, open TimeBooks when Windows starts,
-    output folder
-  - **Company Settings…**
-- The usual buttons stay where they are on the tabs too
-- Setting up the TimeBooks printer no longer runs a PowerShell script, so Windows security doesn't mistake it for
-  something harmful
-- Uninstalling while TimeBooks is open asks you to close it first
-- **Repeating expenses** you can add, change and delete: recorded for you, added to check, or just a reminder
-- A **setup checklist**, and to-do items on Home that open the work itself and can be snoozed
-- **"Save this sale?"** always shows, fills itself in from the printed receipt, and never holds up the rest of TimeBooks
-- A warning before the drive fills up, and **going back** to the previous version after an update
-- **Report a Problem**, with names and amounts taken out
 
 ### 2.0 — Polish
 - Search everywhere
