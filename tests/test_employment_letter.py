@@ -143,7 +143,9 @@ check("a typed memo stays", work(time(16)) == "Bumper job")
 # the letter
 opened = []
 et.open_file = opened.append
-app.output_path = lambda name: h.TMP / name
+used_output = []
+app.output_path = lambda name: used_output.append(name)
+et.letter_folder = lambda: h.TMP / "letters"
 tab = app.employees_tab
 app.nb.select(tab) if hasattr(app, "nb") else None
 tab.employment_letter()
@@ -158,6 +160,10 @@ check("a bad date is refused", not opened and h.asked[-1][0] == "showwarning")
 h.answer(et.EmploymentLetterDialog, lambda d: d.ok(), 100)
 tab.employment_letter()
 check("the letter is made and opened", len(opened) == 1 and opened[0].read_bytes().startswith(b"%PDF"))
+check("no copy goes to the output folder", not used_output and opened[0].parent == h.TMP / "letters")
+stale = h.TMP / "letters" / "old.pdf"; stale.write_bytes(b"%PDF"); os.utime(stale, (0, 0))
+tab.employment_letter()
+check("a second letter opens too, and day-old ones are cleared", len(opened) == 2 and opened[1].exists() and not stale.exists())
 print("DONE", flush=True)
 os._exit(0)
 '''

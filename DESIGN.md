@@ -973,7 +973,9 @@ stored (collect W-9s).
 
 ## 1.10: Proof of employment letter (12/30)
 - Employees > **Proof of Employment Letter…** (`employment_letter.py`, `EmploymentLetterDialog`): a one-page PDF on the
-  business's letterhead (logo, address, phone) to print and sign, saved to the output folder.
+  business's letterhead (logo, address, phone) to print and sign. It opens in the PDF viewer from a temp folder
+  (`letter_path`) and no copy goes to the output folder: printed and handed over, like a check. Save As in the viewer
+  keeps one when it's needed. Letters over a day old are cleared from the temp folder.
 - The owner says whether the person is an employee or an independent contractor, and the letter uses those words. It
   starts at contractor (TimeBooks pays contractors by default) unless a withholding percentage is set.
 - Started comes from Hired and can be left blank (then the letter doesn't say). A former team member's letter needs a

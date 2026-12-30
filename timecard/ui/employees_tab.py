@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import dataclasses
+import tempfile
+import time
 import tkinter as tk
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING
 
@@ -14,8 +17,7 @@ from .. import advances, calc, employment_letter, money, pto, statements, taxid,
 from ..storage import TimecardBook
 from .common import (
     F, FlowFrame, ModalDialog, ScrollFrame, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind,
-    pay_type_label,
-    salary_amount_text, side_panel, style_tree,
+    pay_type_label, safe_filename, salary_amount_text, side_panel, style_tree,
 )
 from .dialogs import BackupDialog, ExportStatementsDialog
 from .pin import PinLockable
@@ -453,6 +455,33 @@ class AdvancesDialog(ModalDialog):
         self.result = dict(per_check=per, added=[a for i, a in enumerate(self.added) if f"new{i}" not in self.removed],
                            removed=[aid for aid in self.removed if not aid.startswith("new")])
         return True
+
+
+def letter_folder() -> Path:
+    """Where letters wait in Windows' temp folder while they're printed. Not the output folder: no copy is kept."""
+    return Path(tempfile.gettempdir()) / "TimeBooks Letters"
+
+
+def letter_path(filename: str) -> Path:
+    """A temp path for a letter to print. Letters older than a day are cleared first; one still open in a viewer stays
+    until next time."""
+    d = letter_folder()
+    d.mkdir(parents=True, exist_ok=True)
+    for old in d.glob("*.pdf"):
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                old.unlink()
+        except OSError:
+            pass
+    p = d / safe_filename(filename)
+    n = 2
+    while p.exists():
+        try:
+            p.unlink()
+        except OSError:   # open in a viewer: pick a new name
+            p = d / f"{Path(safe_filename(filename)).stem} ({n}).pdf"
+            n += 1
+    return p
 
 
 class EmploymentLetterDialog(ModalDialog):
@@ -1076,7 +1105,9 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.app.status(f"Saved the details for {emp.full_name}.{self.app.save_hint()}")
 
     def employment_letter(self) -> None:
-        """Make the selected person's proof of employment letter (PDF) and open it. Changes nothing in the workbook."""
+        """Make the selected person's proof of employment letter (PDF) and open it to print. Changes nothing in the
+        workbook, and no copy is kept in the output folder (the owner, 12/30): it's printed and signed, like a check
+        handed over, and the viewer's Save As keeps one when needed."""
         if self.book is None or self.locked:
             return
         if self.selected is None:
@@ -1090,11 +1121,9 @@ class EmployeesTab(PinLockable, ttk.Frame):
         letter = EmploymentLetterDialog(self, self.book, emp).show()
         if letter is None:
             return
-        out = self.app.output_path(f"Proof of Employment - {emp.full_name} {letter.written:%Y-%m-%d}.pdf")
-        if out is None:
-            return
+        out = letter_path(f"Proof of Employment - {emp.full_name} {letter.written:%Y-%m-%d}.pdf")
         path = employment_letter.render_letter(self.book, letter, out)
-        self.app.status(f"Letter saved: {path.name}. Print it and sign it.")
+        self.app.status("Letter opened to print and sign. No copy is kept; save one from the viewer if you need it.")
         open_file(path)
 
     def cash_advances(self) -> None:
