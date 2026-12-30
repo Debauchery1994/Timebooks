@@ -164,6 +164,18 @@ check("no copy goes to the output folder", not used_output and opened[0].parent 
 stale = h.TMP / "letters" / "old.pdf"; stale.write_bytes(b"%PDF"); os.utime(stale, (0, 0))
 tab.employment_letter()
 check("a second letter opens too, and day-old ones are cleared", len(opened) == 2 and opened[1].exists() and not stale.exists())
+held = open(opened[1], "rb")   # open in a viewer: Windows won't let it be deleted
+tab.employment_letter()
+check("a letter open in a viewer stays; the next gets a new name", len(opened) == 3 and opened[2] != opened[1]
+      and opened[2].stem.endswith("(2)") and opened[1].exists())
+held.close()
+real = et.letter_folder
+(h.TMP / "not a folder").write_bytes(b"x")
+et.letter_folder = lambda: h.TMP / "not a folder" / "letters"   # a file where a folder should be
+tab.employment_letter()
+check("a temp folder that can't be written says so", len(opened) == 3 and h.asked[-1][0] == "showwarning"
+      and "couldn't be made" in h.asked[-1][2])
+et.letter_folder = real
 print("DONE", flush=True)
 os._exit(0)
 '''

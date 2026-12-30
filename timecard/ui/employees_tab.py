@@ -1121,8 +1121,12 @@ class EmployeesTab(PinLockable, ttk.Frame):
         letter = EmploymentLetterDialog(self, self.book, emp).show()
         if letter is None:
             return
-        out = letter_path(f"Proof of Employment - {emp.full_name} {letter.written:%Y-%m-%d}.pdf")
-        path = employment_letter.render_letter(self.book, letter, out)
+        try:
+            out = letter_path(f"Proof of Employment - {emp.full_name} {letter.written:%Y-%m-%d}.pdf")
+            path = employment_letter.render_letter(self.book, letter, out)
+        except OSError as exc:   # Windows' temp folder full or blocked
+            messagebox.showwarning(EmploymentLetterDialog.TITLE, f"The letter couldn't be made:\n{exc}", parent=self)
+            return
         self.app.status("Letter opened to print and sign. No copy is kept; save one from the viewer if you need it.")
         open_file(path)
 
