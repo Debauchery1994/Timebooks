@@ -13,7 +13,8 @@ from ..models import Employee
 from .. import advances, calc, employment_letter, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
 from .common import (
-    F, FlowFrame, ModalDialog, ScrollFrame, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
+    F, FlowFrame, ModalDialog, ScrollFrame, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind,
+    pay_type_label,
     salary_amount_text, side_panel, style_tree,
 )
 from .dialogs import BackupDialog, ExportStatementsDialog

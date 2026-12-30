@@ -289,7 +289,7 @@ When you add a shared helper, add it to this list in the same change.
 |---|---|---|---|
 | D1 | — | Paid off in 1.8: ten copies of `next_*_id` | (done: `models.next_id(prefix, ids, width)`; the area functions call it) |
 | D2 | `ui/accounts_tab`, `ui/jobs_tab`, `ui/sales_tab` | The same `_changed(msg)` three times | A small tab base or mixin in `ui/common.py` |
-| D3 | `checks.py` used by `sales`, `statements`, `vendor_payments`, `reports` (1.8) | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
+| D3 | `checks.py` used by `sales`, `statements`, `vendor_payments`, `reports` (1.8), `employment_letter` (1.10) | Private PDF helpers (`_money`, `_date`, `_doc`, `_header_fn`, `_table_style`, `_logo`, ...) used from other modules | Move the shared ones to a public `pdf.py` (layer 4) |
 | D4 | — | Paid off in 1.8: two "anything to Decimal" helpers | (done: `calc.to_decimal`) |
 | D5 | — | Paid off in 1.7: `Decimal("0")` was written out in about 49 places | (done: `ZERO` / `CENT` in `models`) |
 | D6 | `ui/common.is_salaried`, `pay_kind`, `salary_amount_text` | Pay rules living in the window layer | Move the rule to `calc`; keep only the wording in `ui/common` |
