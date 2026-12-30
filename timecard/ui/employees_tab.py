@@ -485,7 +485,7 @@ class EmploymentLetterDialog(ModalDialog):
         kinds = ttk.Frame(f)
         for i, kind in enumerate(employment_letter.RELATIONS):
             ttk.Radiobutton(kinds, text=kind, value=kind, variable=self.v_relation).grid(row=i, column=0, sticky="w")
-        row("They are an", kinds)
+        row("Works as", kinds)
         self.w = {}
         for key, label, val in (("since", "Started", s.since.isoformat() if s.since else ""),
                                 ("until", "Last day", s.until.isoformat() if s.until else ""),
