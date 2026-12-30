@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 from ..calc import ZERO
 from ..models import Employee
-from .. import advances, calc, money, pto, statements, taxid, timeclock
+from .. import advances, calc, employment_letter, money, pto, statements, taxid, timeclock
 from ..storage import TimecardBook
 from .common import (
-    F, FlowFrame, ModalDialog, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
+    F, FlowFrame, ModalDialog, ScrollFrame, fmt_money, is_salaried, open_file, parse_date, parse_money, pay_kind, pay_type_label,
     salary_amount_text, side_panel, style_tree,
 )
 from .dialogs import BackupDialog, ExportStatementsDialog
@@ -454,6 +454,78 @@ class AdvancesDialog(ModalDialog):
         return True
 
 
+class EmploymentLetterDialog(ModalDialog):
+    """What goes in a proof of employment letter. result = an employment_letter.Letter."""
+
+    TITLE = "Proof of Employment Letter"
+
+    def __init__(self, master, book: TimecardBook, emp: Employee):
+        self.book, self.emp = book, emp
+        self.start = employment_letter.new_letter(book, emp, date.today())
+        super().__init__(master, self.TITLE)
+
+    def body(self, f):
+        s = self.start
+        self.form = ScrollFrame(f, fit_width=True)
+        self.form.pack(fill="both", expand=True)
+        f = self.form.inner
+        ttk.Label(f, text=self.emp.full_name, style="Bold.TLabel").grid(row=0, column=0, columnspan=2, sticky="w",
+                                                                        pady=(0, 6))
+        r = 1
+
+        def row(label, widget):
+            nonlocal r
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
+            widget.grid(row=r, column=1, sticky="w", pady=3)
+            r += 1
+            return widget
+
+        self.v_relation = tk.StringVar(value=s.relation)
+        kinds = ttk.Frame(f)
+        for i, kind in enumerate(employment_letter.RELATIONS):
+            ttk.Radiobutton(kinds, text=kind, value=kind, variable=self.v_relation).grid(row=i, column=0, sticky="w")
+        row("They are an", kinds)
+        self.w = {}
+        for key, label, val in (("since", "Started", s.since.isoformat() if s.since else ""),
+                                ("until", "Last day", s.until.isoformat() if s.until else ""),
+                                ("title", "Job title (optional)", ""), ("recipient", "Letter to (optional)", ""),
+                                ("signer", "Signed by", ""), ("signer_title", "Signer's title", "")):
+            if key == "until" and self.emp.active:
+                continue
+            self.w[key] = row(label, ttk.Entry(f, width=12 if key in ("since", "until") else 34))
+            self.w[key].insert(0, val)
+        self.v_pay = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text=f"Include their total pay so far in {self.book.company.year}",
+                        variable=self.v_pay).grid(row=r, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="Makes a PDF on your letterhead to print and sign. The pay rate is never on it. Leave "
+                  "Started blank to leave the date out; leave Signed by blank to write the name in by hand.",
+                  style="Muted.TLabel", wraplength=440, justify="left").grid(
+            row=r + 1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.form.fit_screen()
+        return self.w["since"]
+
+    def buttons(self, frame) -> None:
+        ttk.Button(frame, text="Cancel", command=self.cancel).pack(side="right")
+        ttk.Button(frame, text="Make Letter", style="Accent.TButton", command=self.ok).pack(side="right", padx=(0, 8))
+
+    def apply(self) -> bool:
+        text = {k: w.get().strip() for k, w in self.w.items()}
+        try:
+            for key in ("since", "until"):
+                text[key] = parse_date(text[key]) if text.get(key) else None
+        except ValueError as exc:
+            messagebox.showwarning(self.TITLE, str(exc), parent=self)
+            return False
+        letter = dataclasses.replace(self.start, relation=self.v_relation.get(), show_pay=bool(self.v_pay.get()),
+                                     **text)
+        wrong = employment_letter.problem(self.book, letter)
+        if wrong:
+            messagebox.showwarning(self.TITLE, wrong, parent=self)
+            return False
+        self.result = letter
+        return True
+
+
 class EmployeesTab(PinLockable, ttk.Frame):
     pin_key = "employees"
     pin_what = "Employee records"
@@ -596,6 +668,9 @@ class EmployeesTab(PinLockable, ttk.Frame):
                                                                                   sticky="ew", pady=(8, 0))
         r += 1
         ttk.Button(form, text="Tax & Contact Details…", command=self.details).grid(
+            row=r, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        r += 1
+        ttk.Button(form, text="Proof of Employment Letter…", command=self.employment_letter).grid(
             row=r, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.clear_form()
 
@@ -998,6 +1073,28 @@ class EmployeesTab(PinLockable, ttk.Frame):
         self.app.mark_dirty()
         self.app.refresh_employees()
         self.app.status(f"Saved the details for {emp.full_name}.{self.app.save_hint()}")
+
+    def employment_letter(self) -> None:
+        """Make the selected person's proof of employment letter (PDF) and open it. Changes nothing in the workbook."""
+        if self.book is None or self.locked:
+            return
+        if self.selected is None:
+            messagebox.showinfo(EmploymentLetterDialog.TITLE, "Select an employee first.", parent=self)
+            return
+        emp = self.book.employees[self.selected]
+        if calc.is_owner(emp):
+            messagebox.showinfo(EmploymentLetterDialog.TITLE, f"{emp.full_name} is an Owner, not someone the business "
+                                "employs, so there's no letter to make.", parent=self)
+            return
+        letter = EmploymentLetterDialog(self, self.book, emp).show()
+        if letter is None:
+            return
+        out = self.app.output_path(f"Proof of Employment - {emp.full_name} {letter.written:%Y-%m-%d}.pdf")
+        if out is None:
+            return
+        path = employment_letter.render_letter(self.book, letter, out)
+        self.app.status(f"Letter saved: {path.name}. Print it and sign it.")
+        open_file(path)
 
     def cash_advances(self) -> None:
         if self.selected is None:

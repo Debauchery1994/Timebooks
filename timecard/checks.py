@@ -5,7 +5,8 @@ Check layouts (company.check_layout):
   laser_3up   US letter, three 3.5"-tall checks at 0", 3.5", 7.0" from the top
   manual_3up  custom manual_sheet_width x manual_sheet_height sheet, 3 equal rows, left stub
               manual_stub_width wide, check face scaled into the rest of the row
-  voucher     US letter, check in the top 3.5" + payee and company stubs (no tax / YTD) (default; QuickBooks voucher checks)
+  voucher     US letter, check in the top 3.5" + payee and company stubs with the year to date
+              (no tax lines) (default; QuickBooks voucher checks)
   handwrite   "Checks to Write" list for filling in a manual checkbook by hand
 The check face is drawn in standard coordinates (8.5" x 3.5", measured from the top of the
 check) and translated/scaled into place. company.print_offset_x (positive = right) and
@@ -35,7 +36,7 @@ from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, T
 
 from .calc import ZERO
 from . import advances, branding, calc
-from .models import Company, Employee, PayrollRecord, TimeEntry
+from .models import Company, Employee, PayrollRecord, TimeEntry, YtdTotals
 
 if TYPE_CHECKING:  # pragma: no cover
     from .storage import TimecardBook
@@ -603,9 +604,11 @@ def _render_manual(live, book, out: Path, sp: int, sample: bool = False) -> Path
 
 # --------------------------------------------------------------------------- voucher
 def _draw_simple_stub(pg: _Page, top: float, company: Company, rec: PayrollRecord, payee: str,
-                      copy_label: str, logo: bytes = b"", advance_left: Decimal | None = None) -> None:
-    """Voucher stub. ``advance_left`` is what the person still owes on cash advances after this check (shown with
-    the advance paid back, when the check paid some back)."""
+                      copy_label: str, ytd: YtdTotals, logo: bytes = b"",
+                      advance_left: Decimal | None = None) -> None:
+    """Voucher stub. ``ytd`` is the person's year so far, this check included. ``advance_left`` is what the person
+    still owes on cash advances after this check (shown with the advance paid back, when the check paid some
+    back)."""
     T = lambda d: top + d  # noqa: E731
     ink, _tint = branding.pdf_colors(company)
     lw = _draw_logo(pg.c, logo, 0.5 * inch, pg.y(T(0.08)), 1.4 * inch, 0.45 * inch)
@@ -656,6 +659,19 @@ def _draw_simple_stub(pg: _Page, top: float, company: Company, rec: PayrollRecor
     pg.text(tx + 0.08, t, "CHECK AMOUNT", "Helvetica-Bold", 9.5)
     pg.text(vx, t, _money(rec.net_pay), "Helvetica-Bold", 9.5, align="right")
 
+    # The year so far, below the check amount: with every line above showing it still ends inside the 3.5" stub
+    t += 0.1
+    pg.rect(tx, t, tw, 0.18, 0, stroke=SHADE, fill=SHADE)
+    pg.text(tx + 0.08, t + 0.13, f"YEAR TO DATE {rec.check_date.year}", "Helvetica-Bold", 7.5)
+    t += 0.34
+    so_far = [("Total Hours", _hours(ytd.hours))] if ytd.hours else []   # none for a salary with no hours kept
+    if ytd.leave_hours:
+        so_far.append(("Total Time Off Hours", _hours(ytd.leave_hours)))
+    for lab, val in [*so_far, ("Total Pay", _money(ytd.gross_pay))]:
+        pg.text(tx + 0.08, t, lab, "Helvetica", 8.5)
+        pg.text(vx, t, val, "Helvetica", 8.5, align="right")
+        t += 0.17
+
 
 def _render_voucher(live, book, out: Path, sample: bool = False) -> Path:
     company = book.company
@@ -672,8 +688,9 @@ def _render_voucher(live, book, out: Path, sample: bool = False) -> Path:
         left = None
         if not sample and calc.to_decimal(rec.advance_repaid) and hasattr(book, "advances"):
             left = advances.balance_after(book, rec)
-        _draw_simple_stub(pg, 3.5, company, rec, payee, "Payee Copy", stub_logo, left)
-        _draw_simple_stub(pg, 7.0, company, rec, payee, "Company Copy", stub_logo, left)
+        ytd = calc.ytd_through_check([] if sample else book.payroll, rec)
+        _draw_simple_stub(pg, 3.5, company, rec, payee, "Payee Copy", ytd, stub_logo, left)
+        _draw_simple_stub(pg, 7.0, company, rec, payee, "Company Copy", ytd, stub_logo, left)
         if sample:
             _draw_rulers(c)
         c.restoreState()
