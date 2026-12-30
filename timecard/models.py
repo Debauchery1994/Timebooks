@@ -486,6 +486,7 @@ class YtdTotals:
     other_deductions: Decimal = ZERO
     net_pay: Decimal = ZERO
     hours: Decimal = ZERO
+    leave_hours: Decimal = ZERO   # paid time off on the checks (1.10); never part of hours
 
 
 @dataclass

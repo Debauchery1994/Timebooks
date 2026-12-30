@@ -315,8 +315,10 @@ class PayrollTab(PinLockable, ttk.Frame):
         if p is None or cd is None:
             return
         start, end = p
-        # typed-in adjustments, memos and advance amounts stay; an advance not typed in is planned again
-        keep = {k: (v["other"], v["memo"], v["advance"] if v.get("advance_typed") else None)
+        # typed-in adjustments, memos and advance amounts stay; an advance not typed in is planned again, and a memo
+        # not typed in is made again (it kept the hours from the last Calculate, and printed them, 12/30)
+        keep = {k: (v["other"], v["memo"] if v.get("memo_typed") else None,
+                    v["advance"] if v.get("advance_typed") else None)
                 for k, v in self.preview.items()} if self.preview_period == p else {}
         self.preview.clear()
         self.preview_period = p
@@ -350,11 +352,13 @@ class PayrollTab(PinLockable, ttk.Frame):
                 self.default_memo(start, end, hours, is_salaried(emp))
             if unpaid[0]:
                 memo0 += unpaid_note(unpaid[0])
-            other, memo, adv = keep.get(emp.employee_id, (ZERO, memo0, None))
+            other, typed, adv = keep.get(emp.employee_id, (ZERO, None, None))
+            memo = memo0 if typed is None else typed
             if is_salaried(emp):   # a kept memo gets today's unpaid days, not the ones from the last Calculate
                 memo = _UNPAID_NOTE.sub("", memo) + (unpaid_note(unpaid[0]) if unpaid[0] else "")
             item = dict(emp=emp, hours=hours, other=other, memo=memo, dup=emp.employee_id in already, advance=adv,
-                        advance_typed=adv is not None, book_hours=book_hrs, pto_hours=pto_hrs, unpaid=unpaid)
+                        advance_typed=adv is not None, memo_typed=typed is not None, book_hours=book_hrs,
+                        pto_hours=pto_hrs, unpaid=unpaid)
             if adv is None:
                 self._plan_advance(item, cd)
             item["record"] = self._compute(item, 0, cd)
@@ -512,7 +516,9 @@ class PayrollTab(PinLockable, ttk.Frame):
                                    parent=self)
         if s is None:
             return
-        item["memo"] = s.strip()[:80]
+        new = s.strip()[:80]
+        if new != item["memo"]:   # OK without a change leaves it the automatic one
+            item["memo"], item["memo_typed"] = new, True
         cd = self._check_date()
         if cd is not None:
             item["record"] = self._compute(item, 0, cd)

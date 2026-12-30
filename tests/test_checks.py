@@ -389,10 +389,43 @@ class CheckLayoutTests(unittest.TestCase):
         self.assertEqual(_page_count(p), 3)  # 3 live checks, start_position ignored
         self.assertIn(b"/MediaBox [ 0 0 612 792 ]", p.read_bytes())
         for s in ("PAYEE COPY", "COMPANY COPY", "CHECK AMOUNT", "Adjustment", "+25.00", "-50.00",
-                  "mileage reimbursement"):
+                  "mileage reimbursement", "YEAR TO DATE 2026", "Total Hours", "Total Pay"):
             self.assertIn(s, text)
-        for gone in ("Year to Date", "Social Security", "Federal", "Overtime Hours"):
+        for gone in ("Social Security", "Federal", "Overtime Hours"):
             self.assertNotIn(gone, text)
+
+    def test_voucher_year_to_date(self):
+        """The year so far as of that check (1.10): voided checks, other people, last year and later checks left out."""
+        book = self._book("voucher")
+
+        def rec(no, d, hours, pay, eid="E001", **kw):
+            return PayrollRecord(no, d, d, d, eid, "x", Decimal(hours), gross_pay=Decimal(pay),
+                                 net_pay=Decimal(pay), **kw)
+        book.payroll = [
+            rec(1, date(2025, 12, 31), "10", "1000.00"), rec(2, date(2026, 1, 9), "20.25", "303.75"),
+            rec(3, date(2026, 1, 16), "30", "450.00", voided=True), rec(4, date(2026, 1, 16), "7", "70.00", "E002"),
+            rec(5, date(2026, 1, 16), "17.15", "257.25", advance_repaid=Decimal("50")),
+            rec(6, date(2026, 1, 16), "5", "75.00", leave_hours=Decimal("8"))]
+
+        def stub(no):
+            recs = [r for r in book.payroll if r.check_number == no]
+            return self.assertPdf(checks.render_checks(recs, book, OUT_DIR / "voucher_ytd.pdf"))
+        text = stub(5)
+        self.assertEqual(text.count("(37.40)"), 2)    # 20.25 + 17.15, on both copies
+        self.assertEqual(text.count("(561.00)"), 2)   # pay, not what was left after the advance
+        self.assertNotIn("Total Time Off Hours", text)
+        text = stub(6)                                # same date, a later check
+        self.assertIn("(42.40)", text)
+        self.assertIn("(636.00)", text)
+        self.assertIn("Total Time Off Hours", text)
+
+    def test_voucher_year_to_date_without_hours(self):
+        book = self._book("voucher")
+        d = date(2026, 1, 9)
+        book.payroll = [PayrollRecord(1, d, d, d, "E001", "x", gross_pay=Decimal("900"), net_pay=Decimal("900"))]
+        text = self.assertPdf(checks.render_checks(book.payroll, book, OUT_DIR / "voucher_salary.pdf"))
+        self.assertIn("Total Pay", text)
+        self.assertNotIn("Total Hours", text)
 
     def test_voucher_shows_overtime_only_when_present(self):
         book = self._book("voucher")

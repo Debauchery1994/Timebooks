@@ -56,6 +56,8 @@ checks, and keeping track of what the business spends and takes in, all in one w
 - **"Save this sale?"** always shows, fills itself in from the printed receipt, and never holds up the rest of TimeBooks
 - A warning before the drive fills up, and **going back** to the previous version after an update
 - **Report a Problem**, with names and amounts taken out
+- **Year to date** hours and pay on the check stub
+- A **proof of employment letter** for anyone on the Employees tab, on your letterhead, ready to sign
 
 ### 2.0 — Polish
 - Search everywhere

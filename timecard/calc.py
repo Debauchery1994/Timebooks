@@ -432,12 +432,21 @@ def ytd_totals(records: list[PayrollRecord], employee_id: str, through: date,
         t.medicare += r.medicare
         t.other_deductions += r.other_deductions
         t.net_pay += r.net_pay
+        t.leave_hours += r.leave_hours
         if entries is None:
             t.hours += r.regular_hours + r.overtime_hours
     if entries is not None:
         t.hours = sum((day_hours(e) for e in entries
                        if e.employee_id == employee_id and jan1 <= e.work_date <= through), ZERO)
     return t
+
+
+def ytd_through_check(records: list[PayrollRecord], rec: PayrollRecord) -> YtdTotals:
+    """The year so far as of check `rec`, itself included (for its stub, 1.10). Later checks are left out, also ones
+    with the same date, so a reprint shows what the first printing did."""
+    upto = [r for r in records if r.check_number != rec.check_number
+            and (r.check_date, r.check_number) < (rec.check_date, rec.check_number)]
+    return ytd_totals([*upto, rec], rec.employee_id, rec.check_date)
 
 
 # ---------------------------------------------------------------- words

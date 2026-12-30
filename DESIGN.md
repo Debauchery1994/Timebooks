@@ -204,7 +204,7 @@ The app offers four layouts; `check_stock` (preprinted/blank) applies to the pri
 |---|---|---|
 | `laser_3up` | US letter, 3 checks at y = 0, 3.5", 7.0" | check only; `start_position` 1–3 |
 | `manual_3up` | custom `manual_sheet_width` × `manual_sheet_height`; 3 equal-height rows; left stub `manual_stub_width` wide | stub (check #, date, payee, amount, memo, hours) + check face to the right of the stub; `start_position` 1–3; single-copy sheets only |
-| `voucher` (default — the business has QuickBooks voucher checks) | US letter, check top 3.5", two stubs below | stubs: payee, check #, date, period, hours, amount, adjustment, check amount, memo — no tax/YTD summary |
+| `voucher` (default — the business has QuickBooks voucher checks) | US letter, check top 3.5", two stubs below | stubs: payee, check #, date, period, hours, amount, adjustment, check amount, memo, year to date (1.10, below) — no tax lines |
 | `handwrite` | US letter | "Checks to Write" list: check #, date, payee, amount, amount in words, memo, plus a signature/initial column — for writing a manual checkbook by hand |
 
 ## Annual statements export (`statements.py`) — Employees tab, behind the PIN
@@ -960,3 +960,23 @@ stored (collect W-9s).
   scrolls. At 200% text on a 1366x768 screen its Save and Skip were below the bottom edge.
 - `tests/test_receipt_popup_window.py` drives all of this in the real window (in its own process; it shows for a few
   seconds, and is skipped where there's no screen).
+
+## 1.10: Year to date on the voucher stub (12/30)
+- Under CHECK AMOUNT on both stubs (payee and company copy): **YEAR TO DATE <year>** with Total Hours (hours worked on
+  the checks; left out when there are none, e.g. a salary with no hours kept), Total Time Off Hours (only when there
+  are some) and Total Pay (gross, the 1099 total: before adjustments and advances paid back).
+- `calc.ytd_through_check`: non-voided checks of that person with a check date in the same year, up to and including
+  this one (by date, then number), so a reprint shows the same totals. Only checks in this workbook count. The other
+  check layouts have no payment detail section, so they don't show it.
+- Pay & Checks: a memo the owner didn't type is made again on every Calculate. It was kept from the first one, so a
+  check could print 17.15 hours beside a memo saying 13.95. A typed memo stays (`memo_typed`).
+
+## 1.10: Proof of employment letter (12/30)
+- Employees > **Proof of Employment Letter…** (`employment_letter.py`, `EmploymentLetterDialog`): a one-page PDF on the
+  business's letterhead (logo, address, phone) to print and sign, saved to the output folder.
+- The owner says whether the person is an employee or an independent contractor, and the letter uses those words. It
+  starts at contractor (TimeBooks pays contractors by default) unless a withholding percentage is set.
+- Started comes from Hired and can be left blank (then the letter doesn't say). A former team member's letter needs a
+  last day (starts as their last day worked) and is in the past tense. Owners get no letter.
+- Total pay so far in the workbook's year (gross, non-voided checks, through the letter's date) is on it only when
+  ticked. The pay rate never is. Nothing is saved in the workbook. Behind the Employees tab's PIN lock.
